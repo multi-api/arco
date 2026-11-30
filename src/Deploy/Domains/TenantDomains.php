@@ -2,17 +2,20 @@
 
 namespace Multiapi\Arco\Deploy\Domains;
 
+use Aws\CloudFront\CloudFrontClient;
 use GuzzleHttp\ClientInterface;
 use Multiapi\Arco\Aws\AwsClients;
 use Multiapi\Arco\Config\AppConfig;
 use Multiapi\Arco\Deploy\DeployException;
 use Multiapi\Arco\Deploy\Sleeper;
+use Multiapi\Arco\Deploy\TenantInventory;
 
 /**
  * The shared infrastructure of tenantDomains(): one CloudFormation stack (multi-tenant distribution and
  * connection group) and the target's CNAME to the connection group's routing endpoint. Distribution
  * tenants are created outside the stack and hang off both resources, so nothing here replaces, moves or
- * removes them: a deploy that would is refused before it changes anything.
+ * removes them: a deploy that would is refused before it changes anything. The target itself only moves
+ * while no tenant exists, because customer domains are CNAMEs to it.
  *
  * @phpstan-type Infra array{target: string, endpoint: string, distributionId: string, connectionGroupId: string}
  */
@@ -21,9 +24,16 @@ final class TenantDomains
     /** Logical ids of the resources distribution tenants belong to. */
     public const PROTECTED = ['Distribution', 'ConnectionGroup'];
 
-    /** @param bool $manual the user creates the record (dns(false)): print it before verifying it */
-    public function __construct(private readonly Stacks $stacks, private readonly TenantTarget $dns, private readonly bool $manual = false)
-    {
+    /**
+     * @param bool $manual the user creates the record (dns(false)): print it before verifying it
+     * @param CloudFrontClient|null $cloudFront counts the tenants before the target moves; without it the target never moves
+     */
+    public function __construct(
+        private readonly Stacks $stacks,
+        private readonly TenantTarget $dns,
+        private readonly bool $manual = false,
+        private readonly ?CloudFrontClient $cloudFront = null,
+    ) {
     }
 
     /**
@@ -42,12 +52,13 @@ final class TenantDomains
             $config->dnsManual && $dnsAws === null => $manual = ManualTenantTargetDns::system($http),
             default => new TenantTargetDns(new Route53Dns(($dnsAws ?? $aws)->route53(), $sleeper)),
         };
-        return new self(new Stacks($aws->cloudFormation(), $sleeper, 'domains.stack_'), $dns, $manual !== false);
+        return new self(new Stacks($aws->cloudFormation(), $sleeper, 'domains.stack_'), $dns, $manual !== false, $aws->cloudFront());
     }
 
     /**
      * Everything a deploy would refuse, read-only: a stack that is not this environment's or cannot be
-     * trusted, a changed target, and a target that is an apex, has no zone or is occupied.
+     * trusted, a changed target while customer domains point at the deployed one (or they cannot be
+     * counted), and a target that is an apex, has no zone or is occupied.
      *
      * @throws DeployException
      */
@@ -70,8 +81,14 @@ final class TenantDomains
         $target = self::target($config);
         $stackName = TenantDomainStack::stackName($config);
         $previous = $this->deployed($config);
-        // Before anything slow is created, so an occupied target fails in seconds.
+        // Before anything slow is created, so an occupied target fails in seconds. A record at the new
+        // name that is already exactly the CNAME to the stack's endpoint is a move resumed after a failure.
         $this->dns->check($target, $previous['endpoint'] ?? null);
+        // deployed() let a changed target through only because no customer domain points at the old one.
+        $moving = $previous !== null && ! Hostname::same($previous['target'], $target);
+        if ($moving) {
+            $step('domains.step_tenant_target_move', ['current' => $previous['target'], 'target' => $target]);
+        }
 
         $step('domains.step_tenant_distribution', ['stack' => $stackName]);
         $template = TenantDomainStack::template($config, $endpointDomain, $cachedPaths, $originAccess);
@@ -81,8 +98,12 @@ final class TenantDomains
             $current[$key] = ($outputs[$output] ?? '') !== '' ? $outputs[$output] : throw DeployException::make('domains.distribution_missing', ['stack' => $stackName, 'output' => $output]);
         }
         // The change set kept both resources; values that moved anyway would strand the tenants created on them.
-        if ($previous !== null && $previous !== $current) {
+        if ($previous !== null && array_diff_key($previous, ['target' => 0]) !== array_diff_key($current, ['target' => 0])) {
             throw DeployException::make('domains.tenant_target_change', ['target' => $target]);
+        }
+        // The stack's Target output is what the next deploy and `arco remove` trust: no DNS change before it moved.
+        if ($moving && ! Hostname::same($outputs['Target'] ?? '', $target)) {
+            throw DeployException::make('domains.tenant_target_not_moved', ['stack' => $stackName, 'current' => $previous['target'], 'target' => $target]);
         }
         if ($onDistribution !== null) {
             $onDistribution($current['distributionId']);
@@ -95,7 +116,55 @@ final class TenantDomains
         }
         // Read again by the provider: the record may have changed during the CloudFront wait.
         $this->dns->publish($target, $current['endpoint'], $previous['endpoint'] ?? null);
+        if ($moving) {
+            $this->releasePrevious($config, $previous, $step);
+        }
         return $current;
+    }
+
+    /**
+     * After a move: deletes the old target's record when it is exactly the CNAME to the endpoint, like
+     * release(). Counted again first, since the mediator kept accepting customer domains for the old
+     * target until now; while any exists, or the count fails, the record stays for them.
+     *
+     * @param Infra $previous
+     * @param callable(string, array<string, string|int>): void $step
+     */
+    private function releasePrevious(AppConfig $config, array $previous, callable $step): void
+    {
+        $record = ['target' => $previous['target'], 'endpoint' => $previous['endpoint']];
+        try {
+            $tenants = $this->countTenants($config, $previous);
+        } catch (DeployException $e) {
+            $step('domains.tenant_target_old_unverified', $record + ['error' => (string) ($e->params['error'] ?? $e->key)]);
+            return;
+        }
+        if ($tenants > 0) {
+            $step('domains.tenant_target_old_in_use', $record + ['tenants' => $tenants]);
+            return;
+        }
+        $step('domains.step_tenant_target_release', $record);
+        $outcome = $this->dns->release($previous['target'], $previous['endpoint'], $config);
+        if ($outcome === TenantTarget::KEPT) {
+            $step('domains.tenant_target_old_kept', $record);
+        } elseif ($outcome === TenantTarget::MANUAL) {
+            $step('domains.tenant_target_old_manual', $record);
+        }
+    }
+
+    /**
+     * Every tenant on the stack's distribution or connection group, anyone's.
+     *
+     * @param Infra $infra
+     * @throws DeployException domains.tenant_target_changed_listing_incomplete
+     */
+    private function countTenants(AppConfig $config, array $infra): int
+    {
+        $context = ['target' => self::target($config), 'current' => $infra['target']];
+        if ($this->cloudFront === null) {
+            throw DeployException::make('domains.tenant_target_changed_listing_incomplete', ['distribution' => $infra['distributionId'], 'error' => 'no CloudFront client'] + $context);
+        }
+        return (new TenantInventory($this->cloudFront, $infra['distributionId'], $infra['connectionGroupId'], $config, 'domains.tenant_target_changed_', $context))->count();
     }
 
     /**
@@ -109,12 +178,15 @@ final class TenantDomains
     }
 
     /**
-     * What the environment's own stack serves now; null before its first complete deploy. Only a stack
-     * with this environment's tags is read, so its routing endpoint is the one record value taken as ours.
+     * What the environment's own stack serves now, with the target it was deployed with; null before its
+     * first complete deploy. Only a stack with this environment's tags is read, so its routing endpoint is
+     * the one record value taken as ours. A target that differs from arco.php is only returned when no
+     * distribution tenant hangs off the stack's resources, counted completely.
      *
      * @return Infra|null
      *
-     * @throws DeployException domains.stack_not_ours, domains.tenant_stack_unusable, domains.tenant_target_changed
+     * @throws DeployException domains.stack_not_ours, domains.tenant_stack_unusable, domains.tenant_target_changed,
+     *         domains.tenant_target_changed_listing_incomplete
      */
     private function deployed(AppConfig $config): ?array
     {
@@ -132,11 +204,17 @@ final class TenantDomains
                 throw DeployException::make('domains.tenant_stack_unusable', ['stack' => $stackName, 'status' => $stack['status']]);
             }
         }
+        $infra = ['target' => $outputs['Target'], 'endpoint' => $outputs['RoutingEndpoint'], 'distributionId' => $outputs['DistributionId'], 'connectionGroupId' => $outputs['ConnectionGroupId']];
         $target = self::target($config);
-        if (! Hostname::same($outputs['Target'], $target)) {
-            throw DeployException::make('domains.tenant_target_changed', ['target' => $target, 'current' => $outputs['Target']]);
+        if (Hostname::same($infra['target'], $target)) {
+            return ['target' => $target] + $infra;
         }
-        return ['target' => $target, 'endpoint' => $outputs['RoutingEndpoint'], 'distributionId' => $outputs['DistributionId'], 'connectionGroupId' => $outputs['ConnectionGroupId']];
+        // Customer domains are CNAMEs to the deployed target: it only moves when there is none.
+        $tenants = $this->countTenants($config, $infra);
+        if ($tenants > 0) {
+            throw DeployException::make('domains.tenant_target_changed', ['target' => $target, 'current' => $infra['target'], 'tenants' => $tenants]);
+        }
+        return $infra;
     }
 
     private static function target(AppConfig $config): string

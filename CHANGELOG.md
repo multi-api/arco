@@ -3,6 +3,26 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.26.1
+
+Released 2026-11-29. Public suffix list `VERSION: 2026-11-29_08-21-45_UTC`. The real-AWS end-to-end run was not
+done for this release.
+
+- **Fixed: changing the `tenantDomains()` target with no customer domains.** A deploy refused any new target with
+  `domains.tenant_target_changed`, even when no distribution tenant existed, and the message claimed that tenant
+  domains pointed at the old one. Now the deploy counts the tenants on the environment's distribution and connection
+  group (every page): with none, it moves the target, publishes the new `CNAME` with the usual checks, updates the
+  stack and the mediator, and deletes the old record only when it is exactly Arco's `CNAME` to the routing endpoint.
+  With one or more it is still refused, and `domains.tenant_target_changed` gains the `tenants` param (how many). New
+  error keys `domains.tenant_target_changed_listing_incomplete` (the tenants could not be counted; nothing changes)
+  and `domains.tenant_target_not_moved`; new step keys `domains.step_tenant_target_move`,
+  `domains.step_tenant_target_release`, `domains.tenant_target_old_kept`, `domains.tenant_target_old_manual`,
+  `domains.tenant_target_old_in_use` and `domains.tenant_target_old_unverified`. The tenant stack's CloudFront
+  function comment now names the target, so the first deploy after upgrading updates that function in place. No new
+  permissions: the deploy's `cloudfront:*Distribution*` covers `cloudfront:ListDistributionTenants` (a profile that
+  names actions must add it). See
+  [Tenant domain routing](docs/configuration.md#tenant-domain-routing).
+
 ## 0.26.0
 
 Released 2026-11-25. Public suffix list `VERSION: 2026-11-25_08-39-46_UTC`. The real-AWS end-to-end run was not

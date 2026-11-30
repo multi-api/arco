@@ -78,6 +78,48 @@ final class TenantInventory
     }
 
     /**
+     * How many distribution tenants hang off the distribution or the connection group, anyone's: every page of
+     * ListDistributionTenants by each association, each tenant once. Nothing is read beyond the lists, so a tenant
+     * whose details or tags cannot be read still counts. An answer with no list at all is an empty page (an empty
+     * list element is left out of a REST-XML answer); anything else that is not a complete list is an error.
+     *
+     * @throws DeployException listing_incomplete (with the error prefix)
+     */
+    public function count(): int
+    {
+        $ids = [];
+        foreach ([['DistributionId' => $this->distributionId], ['ConnectionGroupId' => $this->connectionGroupId]] as $filter) {
+            $marker = null;
+            $seen = [];
+            do {
+                $args = ['AssociationFilter' => $filter, 'MaxItems' => self::PAGE];
+                if ($marker !== null) {
+                    $args['Marker'] = $marker;
+                }
+                $page = $this->call('ListDistributionTenants', $args);
+                $list = array_key_exists('DistributionTenantList', $page) ? $page['DistributionTenantList'] : [];
+                if (! is_array($list) || ! array_is_list($list)) {
+                    throw $this->incomplete('incomplete answer');
+                }
+                foreach ($list as $summary) {
+                    $id = is_array($summary) ? Aws::string($summary['Id'] ?? null) : null;
+                    $ids[$id ?? throw $this->incomplete('incomplete answer')] = true;
+                }
+                $next = $page['NextMarker'] ?? null;
+                if ($next === null || $next === '') {
+                    break;
+                }
+                if (! is_string($next) || isset($seen[$next])) {
+                    throw $this->incomplete('incomplete answer');
+                }
+                $seen[$next] = true;
+                $marker = $next;
+            } while (true);
+        }
+        return count($ids);
+    }
+
+    /**
      * One tenant, read fresh (its ETag is current), with its ownership decided; null when CloudFront no longer has it.
      *
      * @throws DeployException unverified (with the error prefix)

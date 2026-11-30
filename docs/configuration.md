@@ -1465,8 +1465,11 @@ statement are kept and the deploy resumes at the check.
 
 A deploy never replaces what tenant domains depend on. It is refused, before any change:
 
-- when the target differs from the one the environment was deployed with (`domains.tenant_target_changed`; moving a
-  live target is outside this version);
+- when the target differs from the one the environment was deployed with while customer domains (distribution
+  tenants) hang off the environment's distribution or connection group (`domains.tenant_target_changed`, whose
+  `tenants` param is how many), or when Arco cannot count them completely
+  (`domains.tenant_target_changed_listing_incomplete`: allow `cloudfront:ListDistributionTenants` and retry). Customer
+  domains are `CNAME`s to the target, so moving a live target is outside this version;
 - when the stack is not this environment's (`domains.stack_not_ours`), is being created or deleted, or lacks its
   outputs (`domains.tenant_stack_unusable`);
 - when the update would replace or remove the distribution or the connection group (`domains.stack_replacement`), or
@@ -1474,6 +1477,17 @@ A deploy never replaces what tenant domains depend on. It is refused, before any
   CloudFormation change set that is deleted without running in both cases;
 - when `domain()` and `tenantDomains()` were both removed from `arco.php` while the tenant stack exists
   (`deploy.tenant_domains_left`): releasing the endpoint would leave tenant domains served by a public endpoint.
+
+With no customer domain yet, a new target is accepted. The deploy checks the new name like a first deploy (it must
+be free, or already exactly Arco's `CNAME` to the environment's routing endpoint), updates the stack's `Target`
+output (and the comment of its CloudFront function, since CloudFormation applies no change made to outputs alone),
+publishes the new record, and points the mediator at the new target. Then it counts the customer domains again and
+deletes the old target's record only when it is exactly Arco's `CNAME` to the endpoint, as `arco remove` does: a
+record that is anything else is left alone (`domains.tenant_target_old_kept`); with `dns(false)` the deploy names the
+record for you to delete (`domains.tenant_target_old_manual`); if customer domains were added meanwhile, or cannot be
+counted, the old record stays for them (`domains.tenant_target_old_in_use`, `domains.tenant_target_old_unverified`).
+If the stack still reports the old target after its update, the deploy stops before any DNS change
+(`domains.tenant_target_not_moved`); deploy again.
 
 Removing only `tenantDomains()` leaves the stack, the policy statement, the target record and the mediator in place.
 
@@ -2148,7 +2162,7 @@ Set with `->runtime(fn (Runtime $r) => ...)`.
 | `frankenphp(string)` | unset | Only builds whose FrankenPHP version starts with this one (`'1.13'` or `'1.13.0'`); combines with `php()` |
 | `build(string)` | unset | Exact runtime build id, such as `php8.5.11-fp1.13.0-r2`; cannot be combined with `php()` or `frankenphp()` |
 | `binary(string $frankenphp, ?string $php = null)` | unset | Your own Linux arm64 FrankenPHP binary instead of a runtime build; with `php:`, a static PHP CLI (same PHP version and extensions) that the console function and the workers run as `bin/php` instead of downloading FrankenPHP at cold start. Both must exist and be arm64 ELF files |
-| `workers(int)` | 4 | Octane worker count (>= 1) |
+| `workers(int)` | 4 | Octane worker count (>= 1). Each worker restarts after 1000 requests (Octane's default), which frees memory a leaky app holds; change it with `variables(['MAX_REQUESTS' => '500'])` |
 | `maxThreads(int)` | 64 | FrankenPHP `max_threads`, the ceiling the thread pool grows to (>= `workers`) |
 | `threads(int)` | 8 | FrankenPHP `num_threads` for non-worker requests (>= 1) |
 | `phpIni(array)` | `[]` | `php.ini` overrides, merged by key; applied to web requests and to commands on the console function (`arco command`, deploy commands, tinker). Arco sets `session.upload_progress.enabled=0` and `fatal_error_backtraces=0` underneath (php.net's hardening for CVE-2026-109618/109619); `phpIni()` can override them |

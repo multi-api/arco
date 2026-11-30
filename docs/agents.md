@@ -76,7 +76,9 @@ unless the user explicitly says otherwise for the case at hand.
   prefer staging and tell the user. A deploy refuses before any change:
   a target at a zone apex, without a zone, occupied or unverifiable (`domains.tenant_target_apex`,
   `domains.tenant_target_zone_missing`, `domains.tenant_target_occupied`, `domains.tenant_target_unverified`,
-  `domains.tenant_target_proxied`), a changed target (`domains.tenant_target_changed`), a stack it cannot trust
+  `domains.tenant_target_proxied`), a changed target while customer domains exist or cannot be counted
+  (`domains.tenant_target_changed`, `domains.tenant_target_changed_listing_incomplete`; with none, the target moves),
+  a stack it cannot trust
   (`domains.tenant_stack_unusable`) and an update that would replace the distribution or connection group
   (`domains.stack_replacement`, `domains.stack_changes_unreadable`). None of these has an override flag; do not
   retry with `--force` or `--force-dns`. With `dns(false)`, `domains.tenant_manual_cname_missing` names the `CNAME`
@@ -133,8 +135,8 @@ unless the user explicitly says otherwise for the case at hand.
   (`nothing_to_restore`).
   **Error params you may rely on** (`error.params` in `--json`, only ever added to):
   `domains.tenant_manual_cname_missing` has `{target, endpoint}` (the `CNAME` to create: `<target>` to `<endpoint>`),
-  `domains.tenant_target_changed` has `{target, current}` (the configured target and the one the environment was
-  deployed with) and `remove.tenants_need_force` has `{count, function, environment}` (the customer domains, the
+  `domains.tenant_target_changed` has `{target, current, tenants}` (the configured target, the one the environment was
+  deployed with, and how many customer domains point at it) and `remove.tenants_need_force` has `{count, function, environment}` (the customer domains, the
   mediator, and the environment for `arco tenants:restore --env=`). `deploy.tenant_mediator_draining` and the
   `remove.tenant_*` stops that leave the mediator disabled (`foreign`, `busy`, `recount`, `delete_timeout`,
   `unverified`, `listing_incomplete`, `drain_failed`, `drain_unconfirmed`, `failed`) carry `function` and `environment`

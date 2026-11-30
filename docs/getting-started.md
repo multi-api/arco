@@ -1013,7 +1013,8 @@ deploy profile needs the custom domain permissions above and:
   request policy; CloudFormation calls them with the deploy credentials; `cloudfront:*Distribution*` does not
   match them)
 - `cloudfront:VerifyDnsConfiguration` (`cloudfront:GetDistributionTenantByDomain` is covered by
-  `cloudfront:*Distribution*`)
+  `cloudfront:*Distribution*`, and so is `cloudfront:ListDistributionTenants`, which a deploy calls to count the
+  customer domains before it changes the target; a profile that names actions must add it)
 
 For the mediator function `<app>-<env>-tenants` (see
 [Managing tenant domains from the app](configuration.md#managing-tenant-domains-from-the-app)) it also needs, on

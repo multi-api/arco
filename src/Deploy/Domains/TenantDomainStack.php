@@ -18,6 +18,16 @@ final class TenantDomainStack
         return self::name($config, 'host');
     }
 
+    /**
+     * Names the target: CloudFormation applies no change made to outputs alone, so a moved target also changes
+     * this resource (updated in place) and the stack's Target output follows. At most 128 characters.
+     */
+    private static function functionComment(string $target): string
+    {
+        $comment = 'Arco tenant host and query forwarding for ' . Hostname::normalize($target);
+        return strlen($comment) <= 128 ? $comment : 'Arco tenant host and query forwarding, target sha256 ' . substr(hash('sha256', Hostname::normalize($target)), 0, 16);
+    }
+
     private static function name(AppConfig $config, string $suffix): string
     {
         $name = 'arco-' . $config->functionName() . '-tenant-' . $suffix;
@@ -104,7 +114,7 @@ final class TenantDomainStack
                         'Name' => self::functionName($config),
                         'AutoPublish' => true,
                         'FunctionCode' => $code,
-                        'FunctionConfig' => ['Comment' => 'Arco tenant host and query forwarding', 'Runtime' => 'cloudfront-js-2.0'],
+                        'FunctionConfig' => ['Comment' => self::functionComment((string) $config->tenantDomainTarget), 'Runtime' => 'cloudfront-js-2.0'],
                     ],
                 ],
                 'OriginAccess' => [
