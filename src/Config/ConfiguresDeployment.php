@@ -18,6 +18,8 @@ trait ConfiguresDeployment
     /** @var array<string, array<string, mixed>|false> */
     private array $queues = [];
     /** @var array<string, array<string, mixed>|false> */
+    private array $http = [];
+    /** @var array<string, array<string, mixed>|false> */
     private array $storage = [];
     /** @var array<string, array<string, mixed>|false> */
     private array $tables = [];
@@ -194,6 +196,36 @@ trait ConfiguresDeployment
     }
 
     /**
+     * An HTTP function: a plain Lambda (no queue, no scheduler) with a public Function URL that serves only the
+     * listed routes, so a few endpoints can scale apart from the web function. Each route is an exact absolute
+     * path or a prefix ending in `/*`. Options not given keep their defaults (timeout 30, memory 1024); repeated
+     * calls for a name accumulate. An environment's entry merges over the app's; `http('name', false)` drops it.
+     *
+     * @param list<string>|null $routes exact paths (`/api/usage`) or prefixes (`/hooks/*`, below the prefix only)
+     * @param int|null $maxInstances reserved concurrency of the function (at least 1); unset: none
+     */
+    public function http(
+        string $name,
+        false|null $remove = null,
+        ?array $routes = null,
+        ?int $timeout = null,
+        ?int $memory = null,
+        ?int $maxInstances = null,
+    ): static {
+        if ($remove === false) {
+            $this->http[$name] = false;
+            return $this;
+        }
+        $options = array_filter(
+            ['routes' => $routes, 'timeout' => $timeout, 'memory' => $memory, 'maxInstances' => $maxInstances],
+            fn (mixed $value): bool => $value !== null,
+        );
+        $current = $this->http[$name] ?? [];
+        $this->http[$name] = [...(is_array($current) ? $current : []), ...$options];
+        return $this;
+    }
+
+    /**
      * An S3 bucket, named <app>-<env>-<name>-<account>. Options not given keep their defaults (private,
      * no expiry, no CORS); repeated calls for a name accumulate. An environment's entry merges over the
      * app's; `storage('name', false)` drops the bucket there.
@@ -314,7 +346,7 @@ trait ConfiguresDeployment
     /**
      * `tables` only when table() was called, so configurations without it keep their shape.
      *
-     * @return array{settings: array<string, string|int|bool|array<string, string|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>}
+     * @return array{settings: array<string, string|int|bool|array<string, string|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>}
      */
     protected function deploymentArray(): array
     {
@@ -328,6 +360,7 @@ trait ConfiguresDeployment
             'queues' => $this->queues,
             'storage' => $this->storage,
             ...($this->tables === [] ? [] : ['tables' => $this->tables]),
+            ...($this->http === [] ? [] : ['http' => $this->http]),
         ];
     }
 }

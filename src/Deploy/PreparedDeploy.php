@@ -32,6 +32,8 @@ final readonly class PreparedDeploy
         public array $keepEndpoints = [],
         /** bundleVariables(): S3 key of the variable bundle this deploy's functions point to, kept by the prune */
         public ?string $variablesKey = null,
+        /** @var array<string, array{version: string, previous: ?string}> HTTP function version published for each http() entry, and the one its live alias pointed to before */
+        public array $httpVersions = [],
     ) {
     }
 }

@@ -68,6 +68,26 @@ unless the user explicitly says otherwise for the case at hand.
 - **Go apps** have `arco.json` instead of `arco.php` (both at once is an error) and run a binary that listens on
   `PORT`. Queues and schedules POST to routes of the app under `/_arco/`, which the public endpoint never serves.
   See [Go apps](#go-apps-arcojson).
+- **HTTP functions:** `http('reports', routes: ['/api/v1/usage'], timeout:, memory:, maxInstances:)` (Laravel apps
+  only; `arco.php` only, not a config layer) deploys `<app>-<env>-http-<name>` behind a public Function URL on the
+  `live` alias that serves only the listed routes (other paths answer 404 with `x-arco-http: not-served`); the user
+  must authenticate in the app. Config errors: `config.http_requires_laravel`, `config.http_name_invalid`,
+  `config.http_name_too_long`, `config.http_routes_missing`, `config.http_route_invalid`, `config.http_timeout_invalid`,
+  `config.http_memory_invalid`, `config.http_max_instances_invalid`. `deploy --json` and `remove --json` results always
+  carry `"http"` (`{}` when none): name to `{function, url}`, only for functions that passed this deploy's check.
+  `deploy.http_failed` also covers the pre-check: a new version is invoked itself with a `GET /.arco-http-check` event before the alias moves, and a version that fails it never takes the alias and a new function never gets its URL. `info --json` has `http`: name to `{function, url (or null), routes, memory, timeout, maxInstances}`, and an entry may
+  carry an `error` code when the URL could not be read (`info.http_denied` names `lambda:GetFunctionUrlConfig`).
+  Steps and warnings: `deploy.step_http`, `deploy.http_ready` (`{name, function, version, url}`), `deploy.http_failed`
+  (`{name, function, error}`: a failed check, an AWS error while activating, or a missing URL; the previous version
+  stays live, a new function loses its URL), `deploy.http_cleanup_failed` (`{name, function, error}`: the URL may still
+  be public, fix the permission and deploy again), `deploy.http_concurrency_failed`
+  (`{name, function, error}`: warning; the function is live and its URL works but its reserved concurrency could not be
+  set or lifted, check `lambda:*FunctionConcurrency`), `deploy.http_removed` (`{name, function}`),
+  `deploy.http_remove_failed` (`{name, function, error}`), `deploy.http_missing` (`{function}`),
+  `deploy.http_update_failed` (`{function, reason}`), `deploy.success_http` (`{name, url}`), `deploy.http_scan_failed` and `deploy.http_sync_failed` (`{error}`),
+  `deploy.http_package_too_large` (`{max}`), `deploy.http_url_missing` (`{function}`), `remove.step_http` and
+  `remove.http_scan_failed`. The URL needs `lambda:*FunctionUrlConfig`, `lambda:AddPermission`, `lambda:GetPolicy` and
+  `lambda:RemovePermission`, `lambda:InvokeFunction` (the pre-check of a new version) plus `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` on every deploy (`lambda:PutFunctionConcurrency` with `maxInstances:`) ([permissions](getting-started.md#permissions-for-http-functions)).
 - **Tenant domain targets:** `tenantDomains(target: ...)` validates a hostname distinct from `domain()` and needs
   `domain()` in the same environment (`validation.tenant_domain_requires_domain`). It deploys and is experimental: it was
   run on real AWS once, with an administrator profile and a Route 53 target (deploy, add, activation, requests,
@@ -236,7 +256,7 @@ Flags shared by many commands:
 | `package` | Build the zip only (`.arco/build/arco-<app>-<env>.zip`) | `--env`, `-o/--output=<path>`, `--config-layer=<path>` |
 | `info` | Resolved settings with their source, URL, live revision; validation | `--env`, `--profile`, `--json` (with a tenant stack it adds `tenantDomains`), `--resources` (every AWS resource tagged for the environment, each with `source` and `options`, plus `variables`, `config`, `schedules` and `scheduler` (`{every, paused}` or `null`); `tag:GetResources`), `--permissions-boundary=<arn>`, `--config-layer=<path>` |
 | `remove` | Delete the web function, endpoint, console, workers, execution role, scheduler rule, network connector and the domain stack, DNS aliases and an Arco-requested certificate. With `tenantDomains()` it disables the mediator, counts customer domains and deletes them only with `--force`. Keeps queues, buckets, tables, SSM parameters, log groups and the code bucket. Fails with `remove.leftovers` when anything else is left; run again to finish | `--env`, `--profile`, `-y/--yes`, `--json`, `--no-wait-interfaces` (keep the execution role instead of waiting for VPC network interfaces), `--dns-profile`, `--cloudflare-token`, `--config-layer=<path>`, `--force` (with `tenantDomains()`, the only way to delete customer domains; otherwise a deprecated spelling of `--yes`; never add it on your own) |
-| `logs` | Web, console and worker logs merged | `--env`, `--profile`, `-f/--follow`, `--since=10m` (`30s`, `10m`, `2h`, `1d` or a date; bare numbers are rejected), `--until` (not with `--follow`), `--level=debug\|info\|warning\|error`, `--request=<id>`, `--filter=<text>`, `--source=all\|web\|console\|queues`, `--console`, `--queue=<name>`, `--platform`, `--config-layer=<path>`, `--json` |
+| `logs` | Web, console, worker and HTTP function logs merged | `--env`, `--profile`, `-f/--follow`, `--since=10m` (`30s`, `10m`, `2h`, `1d` or a date; bare numbers are rejected), `--until` (not with `--follow`), `--level=debug\|info\|warning\|error`, `--request=<id>`, `--filter=<text>`, `--source=all\|web\|console\|queues\|http`, `--console`, `--queue=<name>`, `--platform`, `--config-layer=<path>`, `--json` |
 | `tenants:restore` | Enable the tenant domains mediator `<app>-<env>-tenants` again after a stopped `remove` (deletes its reserved concurrency of 0 after the ownership checks; AWS) | `--env`, `--profile`, `--config-layer=<path>`, `--json` |
 | `profile` | Show or change the remembered profile per environment (`.arco/local.php`) | `--env`, `--set=<profile>`, `--json` (not with `--set`) |
 

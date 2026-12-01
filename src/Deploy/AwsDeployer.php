@@ -9,6 +9,7 @@ use Multiapi\Arco\Arco;
 use Multiapi\Arco\Aws\AwsClients;
 use Aws\Exception\AwsException;
 use Multiapi\Arco\Config\AppConfig;
+use Multiapi\Arco\Config\HttpConfig;
 use Multiapi\Arco\Config\QueueConfig;
 use Multiapi\Arco\Config\GenericTableConfig;
 use Multiapi\Arco\Config\StorageConfig;
@@ -102,6 +103,10 @@ final class AwsDeployer implements Deployer
         $resources[] = $classic[] = $guard->lambdaFunction($names[] = $config->consoleFunctionName(), OwnershipGuard::CONSOLE_MARKER);
         foreach ($config->queues as $queue) {
             $resources[] = $classic[] = $guard->lambdaFunction($names[] = $config->workerFunctionName($queue->name), OwnershipGuard::WORKER_MARKER);
+        }
+        foreach ($config->http as $http) {
+            // Laravel only, so never the other runtime family: not part of $classic.
+            $resources[] = $guard->lambdaFunction($names[] = $config->httpFunctionName($http->name), OwnershipGuard::HTTP_MARKER);
         }
         $rule = $guard->schedulerRule(SchedulerRule::name($config));
         if ($rule !== null && OwnershipGuard::isUndescribed($rule) && ! ($config->consoleEnabled() && $config->scheduler !== null)) {
@@ -426,7 +431,7 @@ final class AwsDeployer implements Deployer
             $vpcAccess = RevisionFactory::usesVpc($config) || $outOfVpc;
             $policy = fn (array $roleTags): array => PolicyBuilder::document($region, $account, $function, SecretResolver::references($variables), $config->permissions, $bucket,
                 array_map(fn (QueueConfig $queue) => $queue->arn($config), $config->queues),
-                array_map(fn (QueueConfig $queue) => $config->workerFunctionName($queue->name), $config->queues),
+                [...array_map(fn (QueueConfig $queue) => $config->workerFunctionName($queue->name), $config->queues), ...array_map(fn (HttpConfig $http) => $config->httpFunctionName($http->name), $config->http)],
                 array_map(fn (StorageConfig $storage) => $storage->arn($config), $config->storage),
                 array_map(fn (TableConfig $table) => $table->arn($config), array_values(array_filter([$config->cacheTable, $config->failedJobsTable]))),
                 array_map(fn (GenericTableConfig $table) => $table->arn($config), $config->tables),
@@ -486,6 +491,7 @@ final class AwsDeployer implements Deployer
         $previousConsole = null;
         $consoleKey = null;
         $workerVersions = [];
+        $httpVersions = [];
         if ($console !== null) {
             // The console zip also runs the queue workers: it is built (and uploaded) when queues exist even if the console is off.
             $consoleKey = self::consolePrefix($config) . "{$console->package->hash}.zip";
@@ -530,6 +536,14 @@ final class AwsDeployer implements Deployer
                 $previousWorkers[$queue->name] = $workers->function()->liveVersion($name);
                 $requests[] = $workers->request($config, $queue, $bucket, $consoleKey, $consoleObject, $roleArn, $runtimeVariables, $tags, $functionsRoleNew, $outOfVpc);
             }
+            $httpFunctions = $this->httpFunctions();
+            $previousHttp = [];
+            foreach ($config->http as $http) {
+                $name = $config->httpFunctionName($http->name);
+                $step('deploy.step_http', ['function' => $name, 'name' => $http->name]);
+                $previousHttp[$http->name] = $httpFunctions->function()->liveVersion($name);
+                $requests[] = $httpFunctions->request($config, $http, $bucket, $consoleKey, $consoleObject, $roleArn, $runtimeVariables, $tags, $functionsRoleNew, $outOfVpc);
+            }
             $versions = LambdaFunction::deployAll($this->sleeper, $requests);
             if ($config->consoleEnabled()) {
                 $consoleVersion = $versions[$config->consoleFunctionName()];
@@ -537,12 +551,15 @@ final class AwsDeployer implements Deployer
             foreach ($config->queues as $queue) {
                 $workerVersions[$queue->name] = ['version' => $versions[$config->workerFunctionName($queue->name)], 'previous' => $previousWorkers[$queue->name]];
             }
+            foreach ($config->http as $http) {
+                $httpVersions[$http->name] = ['version' => $versions[$config->httpFunctionName($http->name)], 'previous' => $previousHttp[$http->name]];
+            }
             $web->waitRevision($function, $revisionId);
         }
 
         return new PreparedDeploy($revisionId, $previous, $bucket, $key, $consoleVersion, $previousConsole, $consoleKey, $console?->download?->key, $workerVersions,
             $leftover, array_values(array_unique(array_filter([$liveConnector, $connectorArn], fn (?string $arn) => $arn !== null))), $outOfVpc,
-            releaseEndpoints: $releaseEndpoints, keepEndpoints: $keepEndpoints, variablesKey: $variablesKey);
+            releaseEndpoints: $releaseEndpoints, keepEndpoints: $keepEndpoints, variablesKey: $variablesKey, httpVersions: $httpVersions);
     }
 
     /**
@@ -751,6 +768,7 @@ final class AwsDeployer implements Deployer
             $prepared->consoleVersion,
             $prepared->previousConsoleVersion,
             $prepared->workerVersions,
+            $prepared->httpVersions,
         );
     }
 
@@ -779,6 +797,18 @@ final class AwsDeployer implements Deployer
                 );
             } catch (AwsException $e) {
                 $step('deploy.prune_versions_failed', ['function' => $name, 'error' => self::awsError($e)]);
+            }
+        }
+        foreach ($prepared->httpVersions as $name => $versions) {
+            $function = $config->httpFunctionName((string) $name);
+            try {
+                $this->httpFunctions()->function()->pruneVersions(
+                    $function,
+                    self::KEEP_CONSOLE_VERSIONS,
+                    array_values(array_filter([$versions['previous'], $versions['version']])),
+                );
+            } catch (AwsException $e) {
+                $step('deploy.prune_versions_failed', ['function' => $function, 'error' => self::awsError($e)]);
             }
         }
         try {
@@ -849,14 +879,15 @@ final class AwsDeployer implements Deployer
      * The console and worker functions with a version still in a VPC (classic VpcConfig, $LATEST included).
      *
      * @param list<string> $queues queue names
+     * @param list<string> $http http() names
      * @return array<string, array<string, array{subnets: list<string>, groups: list<string>}>> the VPC versions by function name
      * @throws AwsException a refused or failed listing
      */
-    private function vpcVersions(AppConfig $config, array $queues): array
+    private function vpcVersions(AppConfig $config, array $queues, array $http = []): array
     {
         $function = new LambdaFunction($this->aws->lambda(), $this->sleeper);
         $found = [];
-        foreach ([$config->consoleFunctionName(), ...array_map(fn (string $queue) => $config->workerFunctionName($queue), $queues)] as $name) {
+        foreach ([$config->consoleFunctionName(), ...array_map(fn (string $queue) => $config->workerFunctionName($queue), $queues), ...array_map(fn (string $name) => $config->httpFunctionName($name), $http)] as $name) {
             $versions = $function->vpcVersions($name);
             if ($versions !== []) {
                 $found[$name] = $versions;
@@ -948,7 +979,7 @@ final class AwsDeployer implements Deployer
     {
         try {
             $function = new LambdaFunction($this->aws->lambda(), $this->sleeper);
-            $found = $this->vpcVersions($config, $queues);
+            $found = $this->vpcVersions($config, $queues, array_map(fn (HttpConfig $http) => $http->name, $config->http));
             $networks = $this->vpcNetworks($config, $found);
             foreach ($found as $name => $versions) {
                 $live = $function->liveVersion($name);
@@ -1125,6 +1156,51 @@ final class AwsDeployer implements Deployer
         }
     }
 
+    public function syncHttp(AppConfig $config, array $httpVersions, Closure $onStep): array
+    {
+        $functions = $this->httpFunctions();
+        $live = [];
+        foreach ($config->http as $http) {
+            $versions = $httpVersions[$http->name] ?? null;
+            if ($versions === null) {
+                continue;
+            }
+            $function = $config->httpFunctionName($http->name);
+            try {
+                $url = $functions->activate($config, $http, $versions['version'], $versions['previous'], $onStep);
+            } catch (\Throwable $e) {
+                // activate() already reported deploy.http_failed; its clean-up failed too, and the others still get their turn.
+                $onStep('deploy.http_cleanup_failed', ['name' => $http->name, 'function' => $function, 'error' => self::errorText($e)]);
+                continue;
+            }
+            if ($url !== null) {
+                $live[$http->name] = ['function' => $function, 'url' => $url];
+            }
+        }
+
+        // HTTP functions of entries that left arco.php. Without entries in arco.php the lookup is only worth a
+        // warning when it matters: apps that never used http() stay quiet.
+        $kept = array_map(static fn (HttpConfig $http): string => $http->name, $config->http);
+        try {
+            $stale = array_values(array_diff($functions->existing($config, self::tags($config)), $kept));
+        } catch (\Throwable $e) {
+            if ($config->http !== []) {
+                $onStep('deploy.http_scan_failed', ['error' => self::errorText($e)]);
+            }
+            return $live;
+        }
+        foreach ($stale as $name) {
+            $function = $config->httpFunctionName($name);
+            try {
+                $functions->remove($config, $name);
+                $onStep('deploy.http_removed', ['name' => $name, 'function' => $function]);
+            } catch (\Throwable $e) {
+                $onStep('deploy.http_remove_failed', ['name' => $name, 'function' => $function, 'error' => self::errorText($e)]);
+            }
+        }
+        return $live;
+    }
+
     private static function errorText(\Throwable $e): string
     {
         $message = $e instanceof AwsException ? $e->getAwsErrorMessage() : null;
@@ -1192,10 +1268,10 @@ final class AwsDeployer implements Deployer
     public function remove(AppConfig $config, ?callable $onStep = null, bool $waitInterfaces = true, bool $forceTenants = false): void
     {
         $step = $onStep ?? static function (string $key, array $params = []): void {};
-        $queues = $this->workerQueues($config, $step);
+        ['queues' => $queues, 'http' => $http] = $this->functionsToRemove($config, $step);
         // Before anything is deleted: a resource another app or environment owns stops the whole remove.
         $executionRole = null;
-        $web = $this->checkRemoval($config, $queues, $executionRole);
+        $web = $this->checkRemoval($config, $queues, $http, $executionRole);
         $webExists = $web !== null;
         // Read with the ownership check, while the Web Function still carries it; released once the functions are gone.
         // With the Web Function gone (a remove stopped half way), the endpoints carrying the environment's usage tag.
@@ -1211,7 +1287,7 @@ final class AwsDeployer implements Deployer
         $networks = [];
         if ($config->role === null && RevisionFactory::servesNetworkConnectors() && ($connector || RevisionFactory::usesVpc($config))) {
             try {
-                $networks = $this->vpcNetworks($config, $this->vpcVersions($config, $queues));
+                $networks = $this->vpcNetworks($config, $this->vpcVersions($config, $queues, $http));
             } catch (AwsException $e) {
                 $step('remove.vpc_interfaces_failed', ['functions' => VpcInterfaces::functions($config), 'role' => ExecutionRole::roleName($config), 'region' => (string) $config->region, 'error' => self::awsError($e)]);
                 $networks = null;
@@ -1236,6 +1312,7 @@ final class AwsDeployer implements Deployer
             $this->processSchedules()->delete($config, $rule['schedule'], $rule['rule']);
         }
         $this->removeWorkers($config, $queues, $step);
+        $this->removeHttp($config, $http, $step);
         $this->removeResources($config, $step);
         $step('remove.step_console', ['function' => $config->consoleFunctionName()]);
         $this->consoleFunction()->delete($config->consoleFunctionName());
@@ -1534,25 +1611,33 @@ final class AwsDeployer implements Deployer
     }
 
     /**
-     * The queues whose workers remove deletes: the queues in arco.php and any left from queues removed
-     * earlier (found by tag; when that lookup fails, only the queues in arco.php, with a warning when
-     * there are any).
+     * The queues whose workers and the http() entries whose functions remove deletes: those in arco.php and any
+     * left from entries removed earlier (found by tag, in one lookup; when it fails, only the ones in arco.php,
+     * with a warning for each kind that has any).
      *
      * @param callable(string, array<string, string|int>): void $step
-     * @return list<string>
+     * @return array{queues: list<string>, http: list<string>}
      */
-    private function workerQueues(AppConfig $config, callable $step): array
+    private function functionsToRemove(AppConfig $config, callable $step): array
     {
         $queues = array_map(static fn (QueueConfig $queue): string => $queue->name, $config->queues);
+        $http = array_map(static fn (HttpConfig $http): string => $http->name, $config->http);
         try {
-            return array_values(array_unique([...$queues, ...$this->workerFunctions()->existing($config, self::tags($config))]));
+            $names = TaggedFunctions::names($this->aws->taggingApi(), self::tags($config));
         } catch (\Throwable $e) {
-            // Only the queues in arco.php are removed; without any, there is nothing to warn about.
+            // Only the ones in arco.php are removed; without any, there is nothing to warn about.
             if ($config->queues !== []) {
                 $step('remove.worker_scan_failed', ['error' => self::errorText($e)]);
             }
-            return $queues;
+            if ($config->http !== []) {
+                $step('remove.http_scan_failed', ['error' => self::errorText($e)]);
+            }
+            return ['queues' => $queues, 'http' => $http];
         }
+        return [
+            'queues' => array_values(array_unique([...$queues, ...TaggedFunctions::strip($names, $config->functionName() . '-queue-')])),
+            'http' => array_values(array_unique([...$http, ...TaggedFunctions::strip($names, $config->httpFunctionPrefix())])),
+        ];
     }
 
     /**
@@ -1560,11 +1645,12 @@ final class AwsDeployer implements Deployer
      * deleted, when one belongs to another app or environment (or carries no sign of Arco).
      *
      * @param list<string> $queues
+     * @param list<string> $http
      * @param NamedResource|null $executionRole set to the execution role Arco manages, null when there is none
      * @return NamedResource|null the web function, null when it does not exist
      * @throws DeployException remove.not_owned, remove.untagged_resource, remove.tags_unreadable
      */
-    private function checkRemoval(AppConfig $config, array $queues, ?NamedResource &$executionRole = null): ?NamedResource
+    private function checkRemoval(AppConfig $config, array $queues, array $http, ?NamedResource &$executionRole = null): ?NamedResource
     {
         $guard = new OwnershipGuard($this->aws);
         $rule = $guard->schedulerRule(SchedulerRule::name($config));
@@ -1572,6 +1658,9 @@ final class AwsDeployer implements Deployer
         $resources = [$rule !== null && OwnershipGuard::isUndescribed($rule) ? null : $rule];
         foreach ($queues as $queue) {
             $resources[] = $guard->lambdaFunction($config->workerFunctionName($queue), OwnershipGuard::WORKER_MARKER);
+        }
+        foreach ($http as $name) {
+            $resources[] = $guard->lambdaFunction($config->httpFunctionName($name), OwnershipGuard::HTTP_MARKER);
         }
         $resources[] = $guard->lambdaFunction($config->consoleFunctionName(), OwnershipGuard::CONSOLE_MARKER);
         $resources[] = $web = $guard->webFunction($config->functionName(), self::prefix($config));
@@ -1617,6 +1706,21 @@ final class AwsDeployer implements Deployer
         foreach ($queues as $queue) {
             $step('remove.step_worker', ['queue' => $queue, 'function' => $config->workerFunctionName($queue)]);
             $workers->remove($config, $queue);
+        }
+    }
+
+    /**
+     * Deletes the Function URL and function of each HTTP function of the environment (functionsToRemove()).
+     *
+     * @param list<string> $http http() names
+     * @param callable(string, array<string, string|int>): void $step
+     */
+    private function removeHttp(AppConfig $config, array $http, callable $step): void
+    {
+        $functions = $this->httpFunctions();
+        foreach ($http as $name) {
+            $step('remove.step_http', ['name' => $name, 'function' => $config->httpFunctionName($name)]);
+            $functions->remove($config, $name);
         }
     }
 
@@ -1744,7 +1848,7 @@ final class AwsDeployer implements Deployer
         }
         $region = (string) $config->region;
         // Lambda makes a group untagged on the first invoke: Arco adopts it and tags it for the environment.
-        ['untagged' => $untagged, 'changed' => $changed] = (new LogRetention($this->aws->logs()))->apply([...$groups, ...LogGroups::for($config, 'queues')], $days, self::tags($config),
+        ['untagged' => $untagged, 'changed' => $changed] = (new LogRetention($this->aws->logs()))->apply([...$groups, ...LogGroups::for($config, 'queues'), ...LogGroups::for($config, 'http')], $days, self::tags($config),
             fn (string $group): string => LogGroups::arn($region, $this->aws->accountId(), $group));
         if ($untagged !== []) {
             // One note for the deploy, not one per group, and only when a tag was attempted and refused.
@@ -1758,17 +1862,18 @@ final class AwsDeployer implements Deployer
             }
             return;
         }
-        // {groups} is a code (web, all, web_queues, all_queues) the step printer translates: only the groups touched are named.
+        // {groups} is a code (web, all, web_queues, all_queues, each with an optional _http) the step printer translates: only the groups touched are named.
         $onStep(...self::logRetentionStep($config->logRetention, $scope));
     }
 
     /**
      * Which log groups get the retention: web always, the console's while it is on, and each queue
-     * worker's whenever queues exist (workers run even with the console off).
+     * worker's whenever queues exist (workers run even with the console off), and each HTTP function's whenever
+     * http() entries exist.
      */
     public static function logRetentionScope(AppConfig $config): string
     {
-        return ($config->consoleEnabled() ? 'all' : 'web') . ($config->queues === [] ? '' : '_queues');
+        return ($config->consoleEnabled() ? 'all' : 'web') . ($config->queues === [] ? '' : '_queues') . ($config->http === [] ? '' : '_http');
     }
 
     /**
@@ -1843,6 +1948,16 @@ final class AwsDeployer implements Deployer
         if (RevisionFactory::usesVpc($config)) {
             $endpoints = $config->vpc?->endpointIds() === [] ? [] : $this->endpointStatus($config);
         }
+        $http = [];
+        $httpFunctions = $config->http === [] ? null : $this->httpFunctions();
+        foreach ($config->http as $entry) {
+            try {
+                $http[$entry->name] = ['url' => $httpFunctions?->url($config->httpFunctionName($entry->name)), 'error' => null];
+            } catch (AwsException $e) {
+                // Unknown (e.g. without lambda:GetFunctionUrlConfig), never "not deployed yet".
+                $http[$entry->name] = ['url' => null, 'error' => $e->getAwsErrorCode() ?? 'UnknownError'];
+            }
+        }
         $located = $this->located($config);
         return new AppStatus(
             $config->functionName(),
@@ -1860,6 +1975,7 @@ final class AwsDeployer implements Deployer
             $vpc,
             $endpoints,
             $schedules,
+            $http,
         );
     }
 
@@ -2319,6 +2435,11 @@ final class AwsDeployer implements Deployer
     private function workerFunctions(): WorkerFunctions
     {
         return new WorkerFunctions($this->aws->lambda(), $this->sleeper, new Queues($this->aws->sqs(), $this->aws->lambda()), $this->aws->taggingApi());
+    }
+
+    private function httpFunctions(): HttpFunctions
+    {
+        return new HttpFunctions($this->aws->lambda(), $this->sleeper, $this->aws->taggingApi(), $this->http ?? new Client());
     }
 
     private function processSchedules(): ProcessSchedules

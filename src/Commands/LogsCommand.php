@@ -37,7 +37,7 @@ final class LogsCommand extends ArcoCommand
 {
     use ResolvesTarget;
 
-    private const SOURCES = ['all', 'web', 'console', 'queues'];
+    private const SOURCES = ['all', 'web', 'console', 'queues', 'http'];
 
     /** @var Closure(AwsClients, array<string, mixed>): CloudWatchLogsClient extra client config as 2nd argument (Live Tail's http_handler) */
     private Closure $logsFactory;
@@ -79,7 +79,7 @@ final class LogsCommand extends ArcoCommand
             ->addOption('level', null, InputOption::VALUE_REQUIRED, 'Minimum level: debug, info, warning or error')
             ->addOption('request', null, InputOption::VALUE_REQUIRED, 'Only lines of this request id')
             ->addOption('filter', null, InputOption::VALUE_REQUIRED, 'Only events containing this text')
-            ->addOption('source', null, InputOption::VALUE_REQUIRED, 'all, web, console or queues (every queue worker)', 'all')
+            ->addOption('source', null, InputOption::VALUE_REQUIRED, 'all, web, console, queues (every queue worker) or http (every HTTP function)', 'all')
             ->addOption('console', null, InputOption::VALUE_NONE, 'Only the console function (same as --source=console)')
             ->addOption('queue', null, InputOption::VALUE_REQUIRED, 'Only the worker of this queue')
             ->addOption('platform', null, InputOption::VALUE_NONE, 'Show every Lambda platform event')

@@ -228,6 +228,7 @@ final class Validator
         self::validateVpc($config, $result);
         self::validateDomains($config, $result);
         self::validateQueues($config, $result);
+        self::validateHttp($config, $result);
         self::validateStorage($config, $result);
         foreach ($config->isProcess() ? [] : [$config->cacheTable, $config->failedJobsTable] as $table) {
             if ($table?->existing !== null && ! TableConfig::isTableName($table->existing)) {
@@ -501,6 +502,41 @@ final class Validator
         $error = $value === null ? null : self::settingError($setting, $value);
         if ($error !== null) {
             $result->error($error['key'], $error['params']);
+        }
+    }
+
+    private static function validateHttp(AppConfig $config, ValidationResult $result): void
+    {
+        foreach ($config->http as $http) {
+            $name = $http->name;
+            if ($config->isProcess()) {
+                $result->error('config.http_requires_laravel', ['name' => $name]);
+                continue;
+            }
+            if (! preg_match(self::NAME, $name)) {
+                $result->error('config.http_name_invalid', ['name' => $name]);
+                continue;
+            }
+            if (strlen($config->httpFunctionName($name)) > 64) {
+                $result->error('config.http_name_too_long', ['name' => $name, 'function' => $config->httpFunctionName($name)]);
+            }
+            if ($http->routes === []) {
+                $result->error('config.http_routes_missing', ['name' => $name]);
+            }
+            foreach ($http->routes as $route) {
+                if (! HttpRoutes::valid($route)) {
+                    $result->error('config.http_route_invalid', ['name' => $name, 'route' => $route]);
+                }
+            }
+            if ($http->timeout < 1 || $http->timeout > 900) {
+                $result->error('config.http_timeout_invalid', ['name' => $name, 'value' => $http->timeout]);
+            }
+            if ($http->memory < 128 || $http->memory > 10240) {
+                $result->error('config.http_memory_invalid', ['name' => $name, 'value' => $http->memory]);
+            }
+            if ($http->maxInstances !== null && $http->maxInstances < 1) {
+                $result->error('config.http_max_instances_invalid', ['name' => $name, 'value' => $http->maxInstances]);
+            }
         }
     }
 

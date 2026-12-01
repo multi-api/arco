@@ -12,7 +12,7 @@ final class PackageRequirements
      * below find what a feature needs by its files (WorkCommand since 0.5, the storage disks and table wiring
      * since 0.6), so an older install that has them still passes; this is only what `composer require` gets.
      */
-    public const ARCO_LARAVEL = 'multiapi/arco-laravel:^0.11';
+    public const ARCO_LARAVEL = 'multiapi/arco-laravel:^0.27';
 
     private const PROVIDER = 'vendor/multiapi/arco-laravel/src/ArcoServiceProvider.php';
 
@@ -30,6 +30,9 @@ final class PackageRequirements
         $features = [];
         if ($config->queues !== []) {
             $features['queue()'] = [[self::ARCO_LARAVEL, 'vendor/multiapi/arco-laravel/src/Console/WorkCommand.php', null], self::AWS_SDK];
+        }
+        if ($config->http !== []) {
+            $features['http()'] = [[self::ARCO_LARAVEL, 'vendor/multiapi/arco-laravel/src/Http/LambdaHttpLoop.php', null]];
         }
         if ($config->storage !== []) {
             $features['storage()'] = [

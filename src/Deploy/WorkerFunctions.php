@@ -80,24 +80,7 @@ final class WorkerFunctions
      */
     public static function settings(AppConfig $config, QueueConfig $queue, string $roleArn, array $variables, bool $detachVpc = false): array
     {
-        $settings = [
-            'Role' => $roleArn,
-            'Description' => "Arco worker for queue $queue->name (Arco " . Arco::version() . ')',
-            'MemorySize' => $queue->memory,
-            'EphemeralStorage' => ['Size' => self::EPHEMERAL_STORAGE_MB],
-            'Timeout' => $queue->timeout,
-            'Environment' => ['Variables' => array_filter($variables, fn (string $value) => $value !== '')],
-        ];
-        if ($config->kmsKey !== null) {
-            $settings['KMSKeyArn'] = $config->kmsKey;
-        }
-        if (RevisionFactory::usesVpc($config) && $config->vpc !== null) {
-            $settings['VpcConfig'] = ['SubnetIds' => $config->vpc->subnets, 'SecurityGroupIds' => $config->vpc->securityGroups];
-        } elseif ($detachVpc) {
-            // Empty lists take a function out of the VPC; an update without the key would leave it there.
-            $settings['VpcConfig'] = ['SubnetIds' => [], 'SecurityGroupIds' => []];
-        }
-        return $settings;
+        return TaggedFunctions::settings($config, "Arco worker for queue $queue->name (Arco " . Arco::version() . ')', $queue->memory, $queue->timeout, $roleArn, $variables, $detachVpc);
     }
 
     /**
@@ -296,28 +279,6 @@ final class WorkerFunctions
      */
     public function existing(AppConfig $config, array $tags): array
     {
-        $prefix = $config->functionName() . '-queue-';
-        $filters = [];
-        foreach ($tags as $key => $value) {
-            $filters[] = ['Key' => $key, 'Values' => [$value]];
-        }
-        $queues = [];
-        $token = null;
-        do {
-            $page = Aws::call($this->tagging, 'GetResources', [
-                'ResourceTypeFilters' => ['lambda:function'],
-                'TagFilters' => $filters,
-                ...($token === null ? [] : ['PaginationToken' => $token]),
-            ]);
-            foreach (Aws::maps($page['ResourceTagMappingList'] ?? []) as $resource) {
-                $arn = Aws::string($resource['ResourceARN'] ?? null);
-                $name = $arn === null ? null : (explode(':', $arn)[6] ?? null);
-                if ($name !== null && str_starts_with($name, $prefix) && strlen($name) > strlen($prefix)) {
-                    $queues[] = substr($name, strlen($prefix));
-                }
-            }
-            $token = Aws::string($page['PaginationToken'] ?? null);
-        } while ($token !== null);
-        return $queues;
+        return TaggedFunctions::suffixes($this->tagging, $tags, $config->functionName() . '-queue-');
     }
 }

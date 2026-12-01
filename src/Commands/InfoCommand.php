@@ -17,6 +17,7 @@ use Multiapi\Arco\Config\AppConfig;
 use Multiapi\Arco\Config\ConfigItems;
 use Multiapi\Arco\Config\ConfigLayer;
 use Multiapi\Arco\Config\GenericTableConfig;
+use Multiapi\Arco\Config\HttpConfig;
 use Multiapi\Arco\Deploy\RevisionFactory;
 use Multiapi\Arco\Config\PermissionsBoundary;
 use Multiapi\Arco\Config\ScheduleConfig;
@@ -137,6 +138,8 @@ final class InfoCommand extends ArcoCommand
                 // Additive, after schedules: only when the environment's tenant stack exists; `tenants` is the number of
                 // customer domains the environment owns, null when it could not be established.
                 + ($tenants !== null ? ['tenantDomains' => self::jsonTenantDomains($tenants)] : [])
+                // Additive (0.27), after tenantDomains: the http() functions, name => {function, url, routes, memory, timeout, maxInstances}; {} without any.
+                + ['http' => (object) $this->jsonHttp($config, $status)]
                 + ($remoteError !== null ? ['error' => $remoteError] : []), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             return $remoteError === null ? self::SUCCESS : self::FAILURE;
         }
@@ -222,6 +225,7 @@ final class InfoCommand extends ArcoCommand
                 [$this->t('info.revision') => $status->activeRevisionId ?? '-'],
                 [$this->t('info.console') => $config->consoleEnabled() ? $this->consoleStatus($status) : $this->t('info.console_off')],
                 ...($status->distributionDomain !== null ? [[$this->t('info.distribution') => "{$status->distributionDomain} ({$status->distributionStatus})"]] : []),
+                ...array_map(fn (HttpConfig $http) => [$this->t('info.http', ['name' => $http->name]) => $this->httpStatus($http, $status->http[$http->name] ?? null)], $config->http),
                 ...array_map(fn ($queue) => [$this->t('info.queue', ['queue' => $queue->name]) => $this->t('info.queue_status', [
                     'url' => $status->queues[$queue->name]['url'] ?? '-',
                     'worker' => $this->workerStatus($config->workerFunctionName($queue->name), $status->queues[$queue->name] ?? null),
@@ -379,6 +383,40 @@ final class InfoCommand extends ArcoCommand
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /** @param array{url: ?string, error: ?string}|null $read */
+    private function httpStatus(HttpConfig $http, ?array $read): string
+    {
+        $routes = implode(', ', $http->routes);
+        return match (true) {
+            ($read['url'] ?? null) !== null => $this->t('info.http_status', ['url' => $read['url'], 'routes' => $routes]),
+            str_contains((string) ($read['error'] ?? ''), 'AccessDenied') => $this->t('info.http_denied', ['routes' => $routes]),
+            ($read['error'] ?? null) !== null => $this->t('info.http_unknown', ['error' => $read['error'], 'routes' => $routes]),
+            default => $this->t('info.http_missing', ['routes' => $routes]),
+        };
+    }
+
+    /**
+     * The http() entries; url is null without AWS state or when the function or its URL is missing, and an error key
+     * is added only when the URL could not be read.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function jsonHttp(AppConfig $config, ?AppStatus $status): array
+    {
+        $json = [];
+        foreach ($config->http as $http) {
+            $json[$http->name] = [
+                'function' => $config->httpFunctionName($http->name),
+                'url' => $status?->http[$http->name]['url'] ?? null,
+                'routes' => $http->routes,
+                'memory' => $http->memory,
+                'timeout' => $http->timeout,
+                'maxInstances' => $http->maxInstances,
+            ] + (($status?->http[$http->name]['error'] ?? null) !== null ? ['error' => $status->http[$http->name]['error']] : []);
+        }
+        return $json;
     }
 
     /** @param array{url: ?string, version: ?string, error: ?string}|null $queue */

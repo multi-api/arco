@@ -25,14 +25,14 @@ final class VpcInterfaces
     ) {
     }
 
-    /** The environment's console and workers, as the summary of a step or warning. */
+    /** The environment's console, workers and HTTP functions, as the summary of a step or warning. */
     public static function functions(AppConfig $config): string
     {
-        return $config->consoleFunctionName() . ', ' . $config->functionName() . '-queue-*';
+        return $config->consoleFunctionName() . ', ' . $config->functionName() . '-queue-*, ' . $config->httpFunctionPrefix() . '*';
     }
 
     /**
-     * Waits until Lambda has deleted the interfaces the environment's console and workers used: Lambda's interfaces
+     * Waits until Lambda has deleted the interfaces the environment's console, workers and HTTP functions used: Lambda's interfaces
      * ("AWS Lambda VPC ENI-...") in one of $networks, the subnets and security groups they ran with. Lambda shares
      * one interface among the functions of the account with the same subnets and security groups (it keeps the name
      * of the one that made it), so one that a function of another environment or app still uses (any version) is
@@ -80,6 +80,7 @@ final class VpcInterfaces
                 'Filters' => [['Name' => 'description', 'Values' => [
                     'AWS Lambda VPC ENI-' . $config->consoleFunctionName() . '*',
                     'AWS Lambda VPC ENI-' . $config->functionName() . '-queue-*',
+                    'AWS Lambda VPC ENI-' . $config->httpFunctionPrefix() . '*',
                 ]]],
                 ...($token === null ? [] : ['NextToken' => $token]),
             ]);
@@ -136,7 +137,7 @@ final class VpcInterfaces
     }
 
     /**
-     * The VPC settings of every function version in the region that is not this environment's console or worker.
+     * The VPC settings of every function version in the region that is not this environment's console, worker or HTTP function.
      *
      * @return list<array{subnets: list<string>, groups: list<string>}>
      */
@@ -144,13 +145,14 @@ final class VpcInterfaces
     {
         $console = $config->consoleFunctionName();
         $workers = $config->functionName() . '-queue-';
+        $http = $config->httpFunctionPrefix();
         $others = [];
         $marker = null;
         do {
             $page = $this->lambda->listFunctions(['FunctionVersion' => 'ALL', ...($marker === null ? [] : ['Marker' => $marker])]);
             foreach (Aws::maps($page['Functions'] ?? []) as $function) {
                 $name = (string) Aws::string($function['FunctionName'] ?? null);
-                if ($name === $console || str_starts_with($name, $workers)) {
+                if ($name === $console || str_starts_with($name, $workers) || str_starts_with($name, $http)) {
                     continue;
                 }
                 $vpc = is_array($function['VpcConfig'] ?? null) ? $function['VpcConfig'] : [];

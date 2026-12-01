@@ -91,6 +91,19 @@ interface Deployer
     public function syncWorkers(AppConfig $config, array $workerVersions, Closure $onStep): void;
 
     /**
+     * Once the deploy is verified: for each http() entry, points the function's live alias at the version this
+     * deploy published, makes sure its public Function URL answers the runtime's check, and only then keeps it
+     * (steps deploy.http_ready, deploy.http_failed). An entry that fails is a warning and the others go on; one whose
+     * clean-up fails too is deploy.http_cleanup_failed. Then deletes the function and URL of every HTTP function of
+     * this environment whose entry left arco.php (deploy.http_removed, deploy.http_remove_failed). Without entries
+     * and without functions left, no change. HTTP aliases move only here, so rollback() has nothing to put back.
+     *
+     * @param array<string, array{version: string, previous: ?string}> $httpVersions by http() name
+     * @return array<string, array{function: string, url: string}> the entries that passed the check, by http() name
+     */
+    public function syncHttp(AppConfig $config, array $httpVersions, Closure $onStep): array;
+
+    /**
      * Puts the deployed endpoint behind the configured custom domains (certificate, CloudFront, DNS).
      *
      * @param list<string> $cachedPaths path patterns CloudFront may cache

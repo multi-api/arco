@@ -22,6 +22,7 @@ final class OwnershipGuard
     public const REVISION_MARKER = 'Deployed by Arco';
     public const CONSOLE_MARKER = 'Arco console function';
     public const WORKER_MARKER = 'Arco worker for queue';
+    public const HTTP_MARKER = 'Arco HTTP function';
     public const RULE_MARKER = 'Arco: schedule:run';
     private const DENIED = ['AccessDenied', 'AccessDeniedException'];
 

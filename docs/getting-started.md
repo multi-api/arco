@@ -144,7 +144,7 @@ does not list under `packages` (`packages-dev` is not deployed), prints one line
 
 ```
 Install the Composer packages these features need before deploying:
-  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.12
+  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.27
 ```
 
 Versions are not compared here; `arco deploy` checks them in the built package. Without a `composer.lock`
@@ -601,9 +601,9 @@ vendor/bin/arco logs --env=production --request=<request id> -v
 ```
 
 Laravel log lines show as `HH:MM:SS LEVEL message [requestId=...]`; `-v` adds the context and stack
-traces, `--platform` shows Lambda's own events, `--json` prints raw events, `--source=all|web|console|queues`
+traces, `--platform` shows Lambda's own events, `--json` prints raw events, `--source=all|web|console|queues|http`
 (default `all`) picks the functions (`queues`: every queue worker; `--queue=<name>` one worker, `--console`
-the console), `--filter="text"` searches on CloudWatch's side and `--level` sets a
+the console; `http`: every HTTP function), `--filter="text"` searches on CloudWatch's side and `--level` sets a
 minimum level. Lambda writes each web function line to two log groups (`/aws/lambda/web/<app>-<env>` and its
 `.local` copy); `arco logs` reads both and prints each line once.
 
@@ -870,6 +870,8 @@ A deploy role (like the one of Arco's own end-to-end run, in a dedicated test ac
 - for queues (only when `arco.php` has `queue()`; see [Permissions for queues](#permissions-for-queues))
 - for storage and tables (only when `arco.php` has `storage()`, `cache()`, `failedJobsTable()` or `table()`; see
   [Permissions for storage and tables](#permissions-for-storage-and-tables))
+- for HTTP functions (only when `arco.php` has `http()`; see
+  [Permissions for HTTP functions](#permissions-for-http-functions))
 
 For your own apps, scope the SSM resource to your parameters and add Secrets Manager read access
 if you use `arco-secret:` references. If a permission is missing, Arco reports which operation
@@ -917,6 +919,27 @@ With `queue()`, the deploy profile also needs:
   the same workers (queues without the option never call them)
 - `tag:GetResources`, to find the workers of queues removed from `arco.php` (without it the deploy warns and
   leaves them)
+
+### Permissions for HTTP functions
+
+Only when `arco.php` has `http()` (see [HTTP functions](configuration.md#http-functions)); on the HTTP functions
+(`arn:aws:lambda:*:*:function:*-http-*` and `...:*-http-*:*`):
+
+- the actions of the queue workers above: `lambda:CreateFunction`, `lambda:UpdateFunctionCode`,
+  `lambda:UpdateFunctionConfiguration`, `lambda:GetFunctionConfiguration`, `lambda:PublishVersion`,
+  `lambda:CreateAlias`, `lambda:UpdateAlias`, `lambda:GetAlias`, `lambda:TagResource`,
+  `lambda:ListVersionsByFunction`, `lambda:DeleteFunction`
+- the Function URL on the `live` alias: `lambda:CreateFunctionUrlConfig`, `lambda:GetFunctionUrlConfig`,
+  `lambda:UpdateFunctionUrlConfig`, `lambda:DeleteFunctionUrlConfig`
+- the public permission of that URL: `lambda:AddPermission`, `lambda:GetPolicy`, `lambda:RemovePermission`
+- `lambda:InvokeFunction`, to run the check event against a new version before the alias moves to it (on the
+  version, `...:*-http-*:*`)
+- the reserved concurrency: `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` on every deploy
+  (to lift a limit removed from `arco.php`), and `lambda:PutFunctionConcurrency` with `maxInstances:`
+- `tag:GetResources`, to find the HTTP functions of entries removed from `arco.php` (without it the deploy and
+  `arco remove` warn and leave them)
+
+`arco info` needs `lambda:GetFunctionUrlConfig` to show the URL (without it: `unknown`, `info.http_denied`).
 
 Adopting a retained queue, bucket or table from a [config layer](config-layer.md#adopting-retained-resources)
 (`adopt: true`) also needs, to import it into the resources stack with a CloudFormation `IMPORT` change set:
@@ -1208,8 +1231,9 @@ Arco Cloud. The deploy permissions above are admin-equivalent in two ways:
 - They include `iam:CreateRole`, `iam:PutRolePolicy` and `iam:PassRole` on `role/arco-*`, plus creating and
   invoking Lambda functions. Whoever holds the profile can create an `arco-*` role with any inline policy and run
   code under it.
-- Their Lambda resources are wide. `lambda:*WebFunction*` has no resource, and `function:*-console` and
-  `function:*-queue-*` match any function whose name ends in `-console` or contains `-queue-`. With
+- Their Lambda resources are wide. `lambda:*WebFunction*` has no resource, and `function:*-console`,
+  `function:*-queue-*` and `function:*-http-*` match any function whose name ends in `-console` or contains `-queue-`
+  or `-http-`. With
   `lambda:UpdateFunctionCode` (or a handler or layer change through `lambda:UpdateFunctionConfiguration`) on a
   function that is not Arco's, the profile runs its own code under that function's role, which can be an admin
   role, and needs no `iam:PassRole` for it.
@@ -1321,8 +1345,8 @@ the profile is handed out:
 
 For the guard to hold, every Lambda write the deploy profile has must be scoped to this app's functions,
 `<app>-*`: the Web Function `<app>-<env>` with its revisions and its endpoint, the console `<app>-<env>-console`
-and the workers `<app>-<env>-queue-<queue>`. In a guarded profile, replace the Lambda entries of the minimal
-permissions (the queue ones included) with these statements. Replace `<account>` and `<app>`; for a profile that
+the workers `<app>-<env>-queue-<queue>` and the HTTP functions `<app>-<env>-http-<name>`. In a guarded profile,
+replace the Lambda entries of the minimal permissions (the queue and HTTP ones included) with these statements. Replace `<account>` and `<app>`; for a profile that
 deploys several apps, list one resource per app.
 
 ```json
@@ -1347,7 +1371,10 @@ deploys several apps, list one resource per app.
       "lambda:GetFunctionConfiguration", "lambda:PublishVersion", "lambda:CreateAlias", "lambda:UpdateAlias",
       "lambda:GetAlias", "lambda:PutFunctionEventInvokeConfig", "lambda:TagResource", "lambda:ListTags",
       "lambda:DeleteFunction", "lambda:InvokeFunction", "lambda:AddPermission", "lambda:RemovePermission",
-      "lambda:GetPolicy", "lambda:GetFunctionRecursionConfig", "lambda:PutFunctionRecursionConfig"
+      "lambda:GetPolicy", "lambda:GetFunctionRecursionConfig", "lambda:PutFunctionRecursionConfig",
+      "lambda:CreateFunctionUrlConfig", "lambda:GetFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig",
+      "lambda:DeleteFunctionUrlConfig", "lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency",
+      "lambda:DeleteFunctionConcurrency"
     ],
     "Resource": "arn:aws:lambda:*:<account>:function:<app>-*"
   },
@@ -1367,7 +1394,7 @@ deploys several apps, list one resource per app.
 ]
 ```
 
-- **The function ARNs.** The console and the workers are classic Lambda functions,
+- **The function ARNs.** The console, the workers and the HTTP functions are classic Lambda functions,
   `arn:aws:lambda:<region>:<account>:function:<name>`; their versions and the `live` alias add `:<qualifier>`,
   which `<app>-*` covers (in IAM `*` also matches `:`). The Web Function is another resource type: Arco calls the
   Lambda Web Functions API by function name and reads the function's ARN from AWS (`functionArn`), and the AWS
@@ -1392,7 +1419,7 @@ deploys several apps, list one resource per app.
   matches `shop-admin-production`). Give apps names where none is another's name followed by `-`, or scope each
   environment: `<app>-<env>` and `<app>-<env>-*`.
 - `lambda:InvokeFunction` on `function:<app>-*` is what `arco command`, `arco tinker` and the deploy commands use
-  on the console.
+  on the console, and what the deploy uses to check a new version of an HTTP function before its alias moves.
 
 **What the profile must not have, or the guard is bypassed.** The guard only works when nothing else in the
 profile's policies (inline, managed, group, or an AWS-managed policy such as `AdministratorAccess`,
@@ -1408,7 +1435,9 @@ profile's policies (inline, managed, group, or an AWS-managed policy such as `Ad
   `web-function/<app>-*`): `lambda:UpdateFunctionCode`, `lambda:UpdateFunctionConfiguration`,
   `lambda:CreateFunction`, the `*WebFunction*` writes, `lambda:CreateEventSourceMapping` without the
   `lambda:FunctionArn` condition, `lambda:InvokeFunction`, `lambda:AddPermission`, including through `lambda:*`
-  or a resource of `*`. `lambda:UpdateFunctionCode` on someone else's function runs the profile's code under that
+  or a resource of `*`. This includes `lambda:CreateFunctionUrlConfig` and `lambda:UpdateFunctionUrlConfig` on
+  functions outside `<app>-*`: together with `lambda:AddPermission` they make another function public without
+  `iam:PassRole`. A `lambda:FunctionUrlAuthType` condition on them can narrow what such a grant may do. `lambda:UpdateFunctionCode` on someone else's function runs the profile's code under that
   function's role, with no `iam:PassRole`;
 - CloudFormation on stacks other than `arco-*` (`arn:aws:cloudformation:*:<account>:stack/arco-*`). Arco's
   stacks run with the profile's own credentials (Arco passes no `RoleARN`), so the guard and the Lambda scoping

@@ -280,7 +280,7 @@ final class TaggedResources
     }
 
     /**
-     * Whether `arco remove` deletes the resource: the functions (web, console, every worker found by
+     * Whether `arco remove` deletes the resource: the functions (web, console, every worker and HTTP function found by
      * tag), the scheduler rule, the schedule rules, both stacks with what the domain stack made, the managed certificate and
      * the Resource Group. The resources stack's queues, buckets and tables are retained.
      *
@@ -293,7 +293,8 @@ final class TaggedResources
             // Its ARN carries the id, not the name; remove deletes the environment's connector.
             $type === 'lambda:network-connector' => true,
             str_starts_with($type, 'lambda:') => $name === $config->functionName() || $name === $config->consoleFunctionName()
-                || str_starts_with($name, $config->functionName() . '-queue-') || $name === $config->tenantMediatorFunctionName(),
+                || str_starts_with($name, $config->functionName() . '-queue-') || str_starts_with($name, $config->httpFunctionPrefix())
+                || $name === $config->tenantMediatorFunctionName(),
             // The Laravel scheduler rule, or a process app's schedule rule (ProcessSchedules, tagged arco:schedule):
             // remove deletes those only for a process app.
             $type === 'events:rule' => $name === SchedulerRule::name($config) || ($config->isProcess() && ($tags[ProcessSchedules::TAG] ?? '') !== ''),

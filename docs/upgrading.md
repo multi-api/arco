@@ -6,10 +6,22 @@ Upgrade one minor version at a time when you can, read its section below and the
 `multiapi/arco-laravel` release of the same minor, and from 1.0 any 1.x of one works with any 1.x of the other.
 
 ```bash
-composer require --dev multiapi/arco:^0.12
-composer require multiapi/arco-laravel:^0.12
+composer require --dev multiapi/arco:^0.27
+composer require multiapi/arco-laravel:^0.27
 vendor/bin/arco info --env=staging     # validation runs here: errors and deprecations name the fix
 ```
+
+## Upgrading to 0.27.0: HTTP functions
+
+Existing configurations need no change. To use `http()` (see [HTTP functions](configuration.md#http-functions)):
+
+- Upgrade `multiapi/arco-laravel` to `^0.27` together with `multiapi/arco` (`composer update multiapi/arco-laravel`);
+  `arco deploy` refuses `http()` with an older one.
+- Add the Function URL permissions of [Permissions for HTTP functions](getting-started.md#permissions-for-http-functions)
+  to the deploy profile.
+- The function's URL is public: authenticate in the app. Only the listed routes reach it.
+- With `vpc()`, the `functions` list of the `deploy.vpc_*` and `remove.vpc_*` steps now includes the `-http-` functions
+  (nothing to do).
 
 ## Upgrading to 0.25.2 (security)
 

@@ -19,6 +19,7 @@ final class LogGroups
         $web = '/aws/lambda/web/' . $config->functionName();
         $console = '/aws/lambda/' . $config->consoleFunctionName();
         $workers = array_map(fn ($q) => '/aws/lambda/' . $config->workerFunctionName($q->name), $config->queues);
+        $http = array_map(fn ($h) => '/aws/lambda/' . $config->httpFunctionName($h->name), $config->http);
         return match ($source) {
             'web' => [$web, "$web.local"],
             'console' => [$console],
@@ -26,7 +27,8 @@ final class LogGroups
                 ? '/aws/lambda/' . $config->workerFunctionName($queue)
                 : throw new \InvalidArgumentException('Unknown queue ' . ($queue ?? '') . '.')],
             'queues' => $workers,
-            'all' => [$web, "$web.local", $console, ...$workers],
+            'http' => $http,
+            'all' => [$web, "$web.local", $console, ...$workers, ...$http],
             default => throw new \InvalidArgumentException("Unknown log source $source."),
         };
     }

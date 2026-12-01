@@ -476,13 +476,17 @@ final class DeployPipeline
         // The console zip and the binary are derived from the web zip in a scratch directory.
         $work = sys_get_temp_dir() . '/arco-console-' . bin2hex(random_bytes(4));
         try {
-            // The queue workers run the console zip too: it is built when queues exist even if the console is off.
+            // The queue workers and the HTTP functions run the console zip too: it is built when either exists even if the console is off.
             $console = $config->isProcess()
                 ? self::processConsole($config, $package)
-                : ($config->consoleEnabled() || $config->queues !== [] ? $this->consoleArtifacts($config, $projectDir, $package, $work, $plan, $onStep) : null);
+                : ($config->consoleEnabled() || $config->queues !== [] || $config->http !== [] ? $this->consoleArtifacts($config, $projectDir, $package, $work, $plan, $onStep) : null);
             if ($console === null && $config->queues !== []) {
                 // Before any AWS change: without the zip there are no workers, and the queues would never be read.
                 throw DeployException::make('deploy.workers_package_too_large', ['max' => (int) round(ConsoleFunction::MAX_UNZIPPED_BYTES / 1048576)]);
+            }
+            if ($console === null && $config->http !== []) {
+                // Before any AWS change: the HTTP functions would never exist, and their routes would stay on the web function.
+                throw DeployException::make('deploy.http_package_too_large', ['max' => (int) round(ConsoleFunction::MAX_UNZIPPED_BYTES / 1048576)]);
             }
 
             // Before any AWS change: resources addressed by name must belong to this app and environment.
@@ -552,6 +556,16 @@ final class DeployPipeline
                     // Per-queue failures are deploy.worker_failed inside syncWorkers(); this is anything else
                     // (most often removing the workers of queues taken out of arco.php).
                     $onStep('deploy.workers_sync_failed', ['error' => self::errorMessage($e)]);
+                }
+            }
+            // HTTP functions too: their aliases and public URLs move only to a version whose web revision works, and only after their own check.
+            // Without entries it still looks for the functions of entries that left arco.php.
+            if ($verification->ok) {
+                try {
+                    $result = $result->withHttp($deployer->syncHttp($config, $result->httpVersions, $onStep(...)));
+                } catch (Throwable $e) {
+                    // Per-function failures are deploy.http_failed inside syncHttp(); this is anything else.
+                    $onStep('deploy.http_sync_failed', ['error' => self::errorMessage($e)]);
                 }
             }
             // console(false): the old console goes only once the new revision serves and is verified.

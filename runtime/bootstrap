@@ -37,6 +37,10 @@ if [ -x "$ROOT/bin/php" ]; then
   cd "$ROOT/app"
   step="starting $ARCO_PHP_BINARY"
   trap - EXIT
+  # An HTTP function (ARCO_HTTP_FUNCTION) runs the http runtime, which becomes the Function URL loop.
+  if [ -n "${ARCO_HTTP_FUNCTION:-}" ]; then
+    exec "$ARCO_PHP_BINARY" "$ROOT/runtime/http.php"
+  fi
   # A queue's worker function (ARCO_WORKER_QUEUE) runs the worker runtime, which becomes `artisan arco:work`.
   if [ -n "${ARCO_WORKER_QUEUE:-}" ]; then
     exec "$ARCO_PHP_BINARY" "$ROOT/runtime/worker.php"
@@ -92,6 +96,9 @@ export ARCO_PHP_BINARY="$BIN"
 step="entering $ROOT/app"
 cd "$ROOT/app"
 step="starting $BIN"
+if [ -n "${ARCO_HTTP_FUNCTION:-}" ]; then
+  exec "$BIN" php-cli "$ROOT/runtime/http.php"
+fi
 if [ -n "${ARCO_WORKER_QUEUE:-}" ]; then
   exec "$BIN" php-cli "$ROOT/runtime/worker.php"
 fi

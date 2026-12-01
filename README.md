@@ -55,6 +55,9 @@ vendor/bin/arco deploy --env=production
   point at one you already have (`existing:`), and removed ones stay in AWS with their data.
 - **Custom domains** in one line: certificate, CloudFront and DNS records, with the DNS zone in the
   same AWS account, another account, Cloudflare, or outside AWS.
+- **HTTP functions.** `->http('reports', routes: ['/api/v1/usage'])` deploys a plain Lambda with its own public
+  Function URL that runs your Laravel app and serves only the routes you list, for endpoints that do not need the
+  Web Function ([HTTP functions](docs/configuration.md#http-functions)).
 - **Tenant domains** (experimental, Laravel apps only): `tenantDomains('routing.example.com')` lets your app add
   its customers' own subdomains at runtime, with managed certificates
   ([Tenant domain routing](docs/configuration.md#tenant-domain-routing)).
@@ -120,6 +123,7 @@ The main options:
 | `accessLog()` | off | One JSON line per HTTP request (status, method, path, ms, request id) in the web function's log |
 | `permissions([...])` | — | Extra IAM statements for the function's role |
 | `domain(...)` / `dns(...)` | — | Custom domains and where their DNS zone is |
+| `http(name, routes:, timeout:, memory:, maxInstances:)` | — | A plain Lambda with a public Function URL that serves only the listed routes of the app; Laravel apps only (needs `multiapi/arco-laravel` `^0.27`) |
 | `tenantDomains(target:)` | — | Experimental: the hostname customers point their own domains at; the app adds them at runtime (needs `domain()`; `arco.php` only) |
 | `profile()` / `account()` | — | AWS profile for the environment (without it, the first deploy asks and remembers the answer in `.arco/local.php`), and an account lock so a wrong profile can't deploy (offered after the first deploy) |
 | `auth('public'\|'iam')` | `public` | `iam` requires signed requests |

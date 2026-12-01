@@ -86,6 +86,12 @@ final class ChangeTrackingDeployer implements Deployer
         $this->inner->syncWorkers($config, $workerVersions, $onStep);
     }
 
+    public function syncHttp(AppConfig $config, array $httpVersions, Closure $onStep): array
+    {
+        $this->change();
+        return $this->inner->syncHttp($config, $httpVersions, $onStep);
+    }
+
     public function attachDomains(AppConfig $config, DeployResult $result, array $cachedPaths, ?callable $onStep = null, string $healthPath = '/up'): DeployResult
     {
         $this->change();

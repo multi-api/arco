@@ -43,6 +43,13 @@ final readonly class AppStatus
          * @var array<string, bool>
          */
         public array $schedules = [],
+        /**
+         * Per http() entry: the Function URL of its live alias (null when the function or its URL does not exist) and the
+         * AWS error code when it could not be read.
+         *
+         * @var array<string, array{url: ?string, error: ?string}>
+         */
+        public array $http = [],
     ) {
     }
 }

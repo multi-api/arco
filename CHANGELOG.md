@@ -3,6 +3,49 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.27.0
+
+Released 2026-12-01. Public suffix list `VERSION: 2026-12-01_05-58-15_UTC`. The real-AWS end-to-end run passed (10/10,
+including the new HTTP function check). Use `multiapi/arco-laravel` `^0.27` with it.
+
+- **Added: HTTP functions.** `->http('reports', routes: ['/api/v1/usage'], timeout:, memory:, maxInstances:)` deploys
+  `<app>-<env>-http-<name>`, a plain Lambda that runs the Laravel app in web mode behind a public Function URL on its
+  `live` alias and serves only the listed routes (other paths answer 404 with `x-arco-http: not-served`). A new
+  version is first invoked with the check event (`lambda:InvokeFunction` on the version) and takes the alias only if it answers it, then the URL has to answer the check too; on failure an existing function returns to its previous
+  version and a new one loses its URL. `arco remove` and a deploy without the entry delete the function. Needs
+  `multiapi/arco-laravel` `^0.27`; Laravel apps only; no `http()` in config layers yet. See [HTTP
+  functions](docs/configuration.md#http-functions).
+- **Added: HTTP function output and keys.** `deploy --json` and `remove --json` results carry `"http"` (name to
+  `{function, url}`, `{}` when none); `info --json` has `http` (name to `{function, url, routes, memory, timeout,
+  maxInstances}`, with an `error` code when the URL could not be read). New config error keys
+  `config.http_requires_laravel`, `config.http_name_invalid`, `config.http_name_too_long`,
+  `config.http_routes_missing`, `config.http_route_invalid`, `config.http_timeout_invalid`,
+  `config.http_memory_invalid`, `config.http_max_instances_invalid`; step and error keys `deploy.step_http`,
+  `deploy.http_ready`, `deploy.http_failed`, `deploy.http_missing`, `deploy.http_update_failed`,
+  `deploy.http_url_missing`, `deploy.http_cleanup_failed`, `deploy.http_concurrency_failed` (a reserved-concurrency
+  error after a passed check is a warning; the function stays live), `deploy.http_removed`,
+  `deploy.http_remove_failed`, `deploy.http_scan_failed`, `deploy.http_sync_failed`, `deploy.http_package_too_large`,
+  `deploy.success_http`, `remove.step_http`, `remove.http_scan_failed`, `info.http`, `info.http_status`,
+  `info.http_missing`, `info.http_denied` and `info.http_unknown`. The deploy profile needs
+  `lambda:CreateFunctionUrlConfig`, `lambda:GetFunctionUrlConfig`, `lambda:UpdateFunctionUrlConfig`,
+  `lambda:DeleteFunctionUrlConfig`, `lambda:AddPermission`, `lambda:GetPolicy`, `lambda:RemovePermission`,
+  `lambda:PutFunctionConcurrency` (with `maxInstances:`), `lambda:GetFunctionConcurrency` and
+  `lambda:DeleteFunctionConcurrency` (every deploy) and `lambda:InvokeFunction` (the pre-check) on `*-http-*` functions, besides the worker actions
+  ([permissions](docs/getting-started.md#permissions-for-http-functions)).
+- **Fixed/Added: HTTP function logs.** `logRetention()` (and its 30-day default) now also covers each
+  `/aws/lambda/<app>-<env>-http-<name>` log group, and `arco logs --source=http` reads them (`--source=all` includes
+  them). The `{groups}` code of the `deploy.log_retention*` steps gains `web_http`, `all_http`, `web_queues_http` and
+  `all_queues_http` (new `deploy.log_groups.*` messages).
+- **Fixed: HTTP function deploy.** The public URL no longer serves a new version before it has passed a check:
+  `HttpFunctions::activate()` invokes the version itself first, and only then moves `live`. A refused first alias move
+  or a non-AWS error is now reported as `deploy.http_failed` and undone like any other failure. Reserved concurrency:
+  with no `maxInstances:` the deploy lifts any reserved concurrency of the function, including one not set by Arco
+  (documented). The guarded-profile section of getting-started now lists the Function URL, concurrency and
+  `lambda:InvokeFunction` actions and the `lambda:CreateFunctionUrlConfig` risk.
+- **Changed:** with `vpc()`, the `functions` summary of the `deploy.vpc_*` and `remove.vpc_*` steps includes the
+  environment's `-http-` functions, which run in the VPC like the workers. `PackageRequirements::ARCO_LARAVEL` is now
+  `^0.27`.
+
 ## 0.26.1
 
 Released 2026-11-29. Public suffix list `VERSION: 2026-11-29_08-21-45_UTC`. The real-AWS end-to-end run was not

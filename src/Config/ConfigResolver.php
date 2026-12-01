@@ -91,7 +91,7 @@ final class ConfigResolver
      */
     public static function resolve(array $raw, string $environment, ?ConfigLayer $layer = null): AppConfig
     {
-        /** @var array<string, array{settings: array<string, mixed>, variables: array<string, string>, runtime: array<string, mixed>, permissions?: list<array<string, mixed>>, domains?: list<string>|null, deployCommands?: list<string>|null, queues?: array<string, array<string, mixed>|false>, schedules?: array<string, array<string, mixed>|false>, storage?: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>}> $environments */
+        /** @var array<string, array{settings: array<string, mixed>, variables: array<string, string>, runtime: array<string, mixed>, permissions?: list<array<string, mixed>>, domains?: list<string>|null, deployCommands?: list<string>|null, queues?: array<string, array<string, mixed>|false>, schedules?: array<string, array<string, mixed>|false>, storage?: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>}> $environments */
         $environments = $raw['environments'] ?? [];
         if ($layer !== null) {
             if ($layer->environment !== $environment) {
@@ -225,6 +225,11 @@ final class ConfigResolver
         [$mergedQueues, $adoptedQueues] = self::layerNamed('queue', self::mergeNamed(self::normalizedQueues($appQueues), $envQueues), $envQueues, $cloud['queues'] ?? [], $sources, $conflicts, $notes);
         $queues = self::queues($mergedQueues, $adoptedQueues);
         $sources['queues'] = ($env['queues'] ?? []) !== [] ? 'environment' : ($appQueues !== [] ? 'app' : (($cloud['queues'] ?? []) !== [] ? 'cloud' : 'default'));
+        /** @var array<string, array<string, mixed>|false> $appHttp */
+        $appHttp = $raw['http'] ?? [];
+        /** @var array<string, array<string, mixed>|false> $envHttp */
+        $envHttp = $env['http'] ?? [];
+        $http = self::http(self::mergeNamed($appHttp, $envHttp));
         /** @var array<string, array<string, mixed>|false> $appSchedules */
         $appSchedules = $raw['schedules'] ?? [];
         $envSchedules = $env['schedules'] ?? [];
@@ -330,6 +335,7 @@ final class ConfigResolver
             process: $process,
             schedules: $schedules,
             tenantDomainTarget: $tenantDomainTarget,
+            http: $http,
         );
 
         return $config;
@@ -601,6 +607,26 @@ final class ConfigResolver
             );
         }
         return $schedules;
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $merged
+     * @return list<HttpConfig>
+     */
+    private static function http(array $merged): array
+    {
+        $http = [];
+        foreach ($merged as $name => $o) {
+            $routes = is_array($o['routes'] ?? null) ? array_values(array_filter($o['routes'], 'is_string')) : [];
+            $http[] = new HttpConfig(
+                name: (string) $name,
+                routes: $routes,
+                timeout: self::nullableInt($o['timeout'] ?? null) ?? 30,
+                memory: self::nullableInt($o['memory'] ?? null) ?? 1024,
+                maxInstances: self::nullableInt($o['maxInstances'] ?? null),
+            );
+        }
+        return $http;
     }
 
     /** The raw `process` key; null (or anything that is not an object): the PHP runtime. */

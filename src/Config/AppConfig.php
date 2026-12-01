@@ -13,6 +13,7 @@ final readonly class AppConfig
      * @param list<string> $domains
      * @param list<string> $deployCommands
      * @param list<QueueConfig> $queues
+     * @param list<HttpConfig> $http
      * @param list<ScheduleConfig> $schedules
      * @param list<StorageConfig> $storage
      * @param list<GenericTableConfig> $tables
@@ -91,6 +92,8 @@ final readonly class AppConfig
         public array $schedules = [],
         /** null: no tenant domain routing hostname */
         public ?string $tenantDomainTarget = null,
+        /** declaration order, app level first */
+        public array $http = [],
     ) {
     }
 
@@ -172,6 +175,7 @@ final readonly class AppConfig
             process: $this->process,
             schedules: $this->schedules,
             tenantDomainTarget: $this->tenantDomainTarget,
+            http: $this->http,
         );
     }
 
@@ -189,6 +193,18 @@ final readonly class AppConfig
     public function tenantMediatorFunctionName(): string
     {
         return $this->functionName() . '-tenants';
+    }
+
+    /** The function of an HTTP entry: <app>-<environment>-http-<name>. */
+    public function httpFunctionName(string $name): string
+    {
+        return $this->httpFunctionPrefix() . $name;
+    }
+
+    /** What every HTTP function's name starts with: <app>-<environment>-http-. */
+    public function httpFunctionPrefix(): string
+    {
+        return $this->functionName() . '-http-';
     }
 
     public function workerFunctionName(string $queue): string

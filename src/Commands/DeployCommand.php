@@ -263,7 +263,7 @@ final class DeployCommand extends ArcoCommand
                 ]);
                 $io->error($failed);
                 $stream?->result('failed', $config->app, $config->environment, $outcome->result->revisionId, $outcome->result->url(),
-                    $outcome->result->domains, $outcome->rolledBack, $v->initDurationMs, 'deploy.verify_failed', $failed);
+                    $outcome->result->domains, $outcome->rolledBack, $v->initDurationMs, 'deploy.verify_failed', $failed, http: $outcome->result->http);
                 if ($v->reason !== null) {
                     $io->writeln($this->t($v->reason, $v->reasonParams));
                 }
@@ -292,8 +292,11 @@ final class DeployCommand extends ArcoCommand
                 $success .= "\n" . $this->t('deploy.success_domains', ['urls' => implode("\n", array_map(fn (string $d) => "https://$d", $outcome->result->domains))]);
             }
             $io->success($success);
+            foreach ($outcome->result->http as $name => $http) {
+                $io->writeln($this->t('deploy.success_http', ['name' => $name, 'url' => $http['url']]));
+            }
             $stream?->result('deployed', $config->app, $config->environment, $outcome->result->revisionId, $outcome->result->url(),
-                $outcome->result->domains, false, $outcome->verification->initDurationMs, coldStartDeferred: $outcome->coldStartLookup?->toArray());
+                $outcome->result->domains, false, $outcome->verification->initDurationMs, coldStartDeferred: $outcome->coldStartLookup?->toArray(), http: $outcome->result->http);
             $this->telemetryNotice($config, $output);
 
             // Behind an endpoint override the account is the emulator's (Floci: 000000000000), not one to lock;

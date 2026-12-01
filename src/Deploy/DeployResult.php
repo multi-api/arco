@@ -20,13 +20,23 @@ final readonly class DeployResult
         public ?string $previousConsoleVersion = null,
         /** @var array<string, array{version: string, previous: ?string}> worker versions published by this deploy, by queue */
         public array $workerVersions = [],
+        /** @var array<string, array{version: string, previous: ?string}> HTTP function versions published by this deploy, by http() name */
+        public array $httpVersions = [],
+        /** @var array<string, array{function: string, url: string}> the HTTP functions that passed this deploy's check, by http() name (syncHttp()) */
+        public array $http = [],
     ) {
     }
 
     /** @param list<string> $domains */
     public function withDomains(array $domains): self
     {
-        return new self($this->domainName, $this->revisionId, $this->previousRevisionId, $this->bucket, $this->key, $domains, $this->consoleVersion, $this->previousConsoleVersion, $this->workerVersions);
+        return new self($this->domainName, $this->revisionId, $this->previousRevisionId, $this->bucket, $this->key, $domains, $this->consoleVersion, $this->previousConsoleVersion, $this->workerVersions, $this->httpVersions, $this->http);
+    }
+
+    /** @param array<string, array{function: string, url: string}> $http */
+    public function withHttp(array $http): self
+    {
+        return new self($this->domainName, $this->revisionId, $this->previousRevisionId, $this->bucket, $this->key, $this->domains, $this->consoleVersion, $this->previousConsoleVersion, $this->workerVersions, $this->httpVersions, $http);
     }
 
     public function url(): string
