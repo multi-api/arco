@@ -144,7 +144,7 @@ does not list under `packages` (`packages-dev` is not deployed), prints one line
 
 ```
 Install the Composer packages these features need before deploying:
-  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.27
+  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.28
 ```
 
 Versions are not compared here; `arco deploy` checks them in the built package. Without a `composer.lock`
@@ -861,7 +861,8 @@ A deploy role (like the one of Arco's own end-to-end run, in a dedicated test ac
   `arco remove`, `resource-groups:DeleteGroup`. Optional: without them the deploy and the remove print a note
 - for `arco info --resources`, the list `arco remove` prints before it asks and its check for leftovers at the end:
   `tag:GetResources` (without it the check warns `remove.leftovers_unchecked`; and, for a
-  process app's schedules, `events:DescribeRule`: without it `paused` is `null`). `arco remove` confirms each listed
+  process app's schedules, `events:DescribeRule`: without it `paused` is `null`; for HTTP functions,
+  `lambda:GetFunctionUrlConfig`: without it the `http` URL is `null`). `arco remove` confirms each listed
   resource it deletes with the read it already uses for that type (`lambda:GetWebFunction`, `lambda:GetFunctionConfiguration`,
   `lambda:GetNetworkConnector`, `events:DescribeRule`, `resource-groups:GetGroup`, `cloudformation:DescribeStacks`,
   `ec2:DescribeVpcEndpoints`); one it cannot read stays a leftover
@@ -870,7 +871,7 @@ A deploy role (like the one of Arco's own end-to-end run, in a dedicated test ac
 - for queues (only when `arco.php` has `queue()`; see [Permissions for queues](#permissions-for-queues))
 - for storage and tables (only when `arco.php` has `storage()`, `cache()`, `failedJobsTable()` or `table()`; see
   [Permissions for storage and tables](#permissions-for-storage-and-tables))
-- for HTTP functions (only when `arco.php` has `http()`; see
+- for HTTP functions (only when `arco.php` or the config layer has `http()`; see
   [Permissions for HTTP functions](#permissions-for-http-functions))
 
 For your own apps, scope the SSM resource to your parameters and add Secrets Manager read access
@@ -922,7 +923,7 @@ With `queue()`, the deploy profile also needs:
 
 ### Permissions for HTTP functions
 
-Only when `arco.php` has `http()` (see [HTTP functions](configuration.md#http-functions)); on the HTTP functions
+Only when `arco.php` or the config layer has `http()` (see [HTTP functions](configuration.md#http-functions)); on the HTTP functions
 (`arn:aws:lambda:*:*:function:*-http-*` and `...:*-http-*:*`):
 
 - the actions of the queue workers above: `lambda:CreateFunction`, `lambda:UpdateFunctionCode`,
@@ -936,10 +937,10 @@ Only when `arco.php` has `http()` (see [HTTP functions](configuration.md#http-fu
   version, `...:*-http-*:*`)
 - the reserved concurrency: `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` on every deploy
   (to lift a limit removed from `arco.php`), and `lambda:PutFunctionConcurrency` with `maxInstances:`
-- `tag:GetResources`, to find the HTTP functions of entries removed from `arco.php` (without it the deploy and
+- `tag:GetResources`, to find the HTTP functions of entries removed from `arco.php` or the config layer (without it the deploy and
   `arco remove` warn and leave them)
 
-`arco info` needs `lambda:GetFunctionUrlConfig` to show the URL (without it: `unknown`, `info.http_denied`).
+`arco info` and `arco info --resources` need `lambda:GetFunctionUrlConfig` to show the URL (without it: `unknown`, `info.http_denied`).
 
 Adopting a retained queue, bucket or table from a [config layer](config-layer.md#adopting-retained-resources)
 (`adopt: true`) also needs, to import it into the resources stack with a CloudFormation `IMPORT` change set:

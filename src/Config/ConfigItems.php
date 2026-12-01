@@ -13,7 +13,7 @@ final class ConfigItems
 {
     /**
      * Every item the config declares, deployed or not: queues, buckets, tables, cache, failed-jobs table, console,
-     * scheduler, domains (one each), tenantDomains, the VPC and the schedules, in that order; singletons are named after their kind.
+     * scheduler, domains (one each), tenantDomains, the VPC, the schedules and the http() functions, in that order; singletons are named after their kind.
      *
      * @return list<array{kind: string, name: string, source: string, options: array<string, mixed>}>
      */
@@ -56,6 +56,9 @@ final class ConfigItems
         }
         foreach ($config->schedules as $schedule) {
             $items[] = self::item('schedule', $schedule->name, self::source($config, "schedule:{$schedule->name}"), self::scheduleOptions($schedule));
+        }
+        foreach ($config->http as $http) {
+            $items[] = self::item('http', $http->name, self::source($config, "http:{$http->name}"), self::httpOptions($http));
         }
         return $items;
     }
@@ -153,6 +156,11 @@ final class ConfigItems
                 return self::found(self::source($config, "queue:{$queue->name}"), self::queueOptions($config, $queue));
             }
         }
+        foreach ($config->http as $http) {
+            if ($config->httpFunctionName($http->name) === $name) {
+                return self::found(self::source($config, "http:{$http->name}"), self::httpOptions($http));
+            }
+        }
         return self::none();
     }
 
@@ -221,6 +229,12 @@ final class ConfigItems
     private static function scheduleOptions(ScheduleConfig $schedule): array
     {
         return ['every' => $schedule->every, 'route' => $schedule->route(), 'timeout' => $schedule->timeout];
+    }
+
+    /** @return array<string, mixed> */
+    private static function httpOptions(HttpConfig $http): array
+    {
+        return ['routes' => $http->routes, 'timeout' => $http->timeout, 'memory' => $http->memory, 'maxInstances' => $http->maxInstances];
     }
 
     /** @return array{source: ?string, options: ?array<string, mixed>}|null */

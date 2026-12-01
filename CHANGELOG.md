@@ -3,6 +3,25 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.28.0
+
+Released 2026-12-01. Public suffix list `VERSION: 2026-12-01_05-58-15_UTC` (unchanged). The real-AWS end-to-end run was not
+done for this release (config and inventory only; 0.27.0 passed it). Use `multiapi/arco-laravel` `^0.28` with it.
+
+- **Changed:** `PackageRequirements::ARCO_LARAVEL` (what `arco init` and the deploy check suggest) is now `^0.28`, the
+  `multiapi/arco-laravel` line of this release.
+
+- **Added: HTTP functions in the config layer.** An environment of a [config layer](docs/config-layer.md#http-functions)
+  takes `http`, keyed by name like `schedules`: `{"reports": {"routes": ["/a", "/b/*"], "timeout": 30, "memory": 1024,
+  "maxInstances": 5, "adopt": true}}`. It works with or without `arco.php`, runs the same `config.http_*` validation
+  and `config.http_requires_laravel`, and an entry that leaves the layer is deleted by the next deploy
+  (`deploy.http_removed`). A name `arco.php` declares is a `config.layer_conflict` of kind `http`, unless `adopt: true`,
+  which waits (`config.layer_adopt_waiting`, kind `http`). `arco.json` still refuses `http` (`unknown key`).
+- **Added: `http` in `info --resources --json`.** The same object as `info --json` (name to `{function, url, routes,
+  memory, timeout, maxInstances}`, `error` when the URL could not be read, `{}` without any), appended after
+  `tenantDomains` and before a possible `error`; only the Function URLs are read. `config` gains items of kind `http`
+  (`{routes, timeout, memory, maxInstances}`, `source` `arco.php`, `cloud`), listed last.
+
 ## 0.27.0
 
 Released 2026-12-01. Public suffix list `VERSION: 2026-12-01_05-58-15_UTC`. The real-AWS end-to-end run passed (10/10,

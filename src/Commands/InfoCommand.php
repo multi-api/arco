@@ -139,7 +139,7 @@ final class InfoCommand extends ArcoCommand
                 // customer domains the environment owns, null when it could not be established.
                 + ($tenants !== null ? ['tenantDomains' => self::jsonTenantDomains($tenants)] : [])
                 // Additive (0.27), after tenantDomains: the http() functions, name => {function, url, routes, memory, timeout, maxInstances}; {} without any.
-                + ['http' => (object) $this->jsonHttp($config, $status)]
+                + ['http' => (object) $this->jsonHttp($config, $status?->http)]
                 + ($remoteError !== null ? ['error' => $remoteError] : []), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             return $remoteError === null ? self::SUCCESS : self::FAILURE;
         }
@@ -246,7 +246,7 @@ final class InfoCommand extends ArcoCommand
     private function showResources(AppConfig $config, ?string $profile, bool $json, OutputInterface $output, SymfonyStyle $io): int
     {
         $group = EnvironmentGroup::name($config);
-        [$resources, $error, $paused, $schedulerPaused, $tenants] = $this->taggedResources($config, $profile);
+        [$resources, $error, $paused, $schedulerPaused, $tenants, $http] = $this->taggedResources($config, $profile);
         if ($json) {
             $output->writeln((string) json_encode([
                 'schema' => 1,
@@ -268,6 +268,8 @@ final class InfoCommand extends ArcoCommand
                 // Additive (tenant domains, unreleased), last before `error`: the same `tenantDomains` as `info --json`, only when the
                 // environment's tenant stack exists.
                 + ($tenants !== null ? ['tenantDomains' => self::jsonTenantDomains($tenants)] : [])
+                // Additive (0.28), after tenantDomains: the same `http` as `info --json`, read without the rest of the status.
+                + ['http' => (object) $this->jsonHttp($config, $http)]
                 + ($error !== null ? ['error' => $error] : []), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             return $error === null ? self::SUCCESS : self::FAILURE;
         }
@@ -297,7 +299,9 @@ final class InfoCommand extends ArcoCommand
      *
      * The tenant domains (see remoteStatus()) are the fifth element, null when there are none or they could not be read.
      *
-     * @return array{0: list<array{type: string, name: string, arn: string, retained: bool, relations: list<array{type: string, target: string}>, source: ?string, options: ?array<string, mixed>}>, 1: ?string, 2: array<string, bool>|null, 3: ?bool, 4: array{distribution: string, connectionGroup: string, target: string, endpoint: string, tenants: int|null, error: Throwable|null}|null}
+     * The http() functions' URLs (see httpStatus()) are the sixth, empty when there are none or no lookup was made.
+     *
+     * @return array{0: list<array{type: string, name: string, arn: string, retained: bool, relations: list<array{type: string, target: string}>, source: ?string, options: ?array<string, mixed>}>, 1: ?string, 2: array<string, bool>|null, 3: ?bool, 4: array{distribution: string, connectionGroup: string, target: string, endpoint: string, tenants: int|null, error: Throwable|null}|null, 5: array<string, array{url: ?string, error: ?string}>}
      */
     private function taggedResources(AppConfig $config, ?string $profileFlag): array
     {
@@ -305,17 +309,17 @@ final class InfoCommand extends ArcoCommand
         $env = getenv();
         $choice = ProfileResolver::resolve($profileFlag, $env, $config, new LocalState($this->projectDir()));
         if ($choice === null) {
-            return [[], $this->t('info.resources_no_profile', ['environment' => $config->environment]), null, null, null];
+            return [[], $this->t('info.resources_no_profile', ['environment' => $config->environment]), null, null, null, []];
         }
         try {
             $deployer = ($this->deployerFactory)($this->guardedClients($config, $choice->profile));
-            return [$deployer->resources($config), null, self::pauses($deployer, $config), self::schedulerPaused($deployer, $config), self::tenantDomains($deployer, $config)];
+            return [$deployer->resources($config), null, self::pauses($deployer, $config), self::schedulerPaused($deployer, $config), self::tenantDomains($deployer, $config), self::httpUrls($deployer, $config)];
         } catch (UserError $e) {
-            return [[], $e->getMessage(), null, null, null];
+            return [[], $e->getMessage(), null, null, null, []];
         } catch (Throwable $e) {
             $message = $e instanceof AwsException ? $e->getAwsErrorMessage() : null;
             return [[], $this->credentialProblem($e, $choice->profile)
-                ?? $this->t('info.resources_failed', ['error' => is_string($message) && $message !== '' ? $message : $e->getMessage()]), null, null, null];
+                ?? $this->t('info.resources_failed', ['error' => is_string($message) && $message !== '' ? $message : $e->getMessage()]), null, null, null, []];
         }
     }
 
@@ -372,6 +376,24 @@ final class InfoCommand extends ArcoCommand
         ];
     }
 
+    /**
+     * The http() functions' URLs, read only for an app that has any; a failed lookup is "no URLs" (url null), never an
+     * error: the resources still show, as with the schedules' paused state.
+     *
+     * @return array<string, array{url: ?string, error: ?string}>
+     */
+    private static function httpUrls(Deployer $deployer, AppConfig $config): array
+    {
+        if ($config->http === []) {
+            return [];
+        }
+        try {
+            return $deployer->httpStatus($config);
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
     /** Whether the Laravel scheduler rule is disabled; null without scheduler(), without the rule or when unreadable. */
     private static function schedulerPaused(Deployer $deployer, AppConfig $config): ?bool
     {
@@ -401,20 +423,21 @@ final class InfoCommand extends ArcoCommand
      * The http() entries; url is null without AWS state or when the function or its URL is missing, and an error key
      * is added only when the URL could not be read.
      *
+     * @param array<string, array{url: ?string, error: ?string}>|null $read by http() name, null without AWS state
      * @return array<string, array<string, mixed>>
      */
-    private function jsonHttp(AppConfig $config, ?AppStatus $status): array
+    private function jsonHttp(AppConfig $config, ?array $read): array
     {
         $json = [];
         foreach ($config->http as $http) {
             $json[$http->name] = [
                 'function' => $config->httpFunctionName($http->name),
-                'url' => $status?->http[$http->name]['url'] ?? null,
+                'url' => $read[$http->name]['url'] ?? null,
                 'routes' => $http->routes,
                 'memory' => $http->memory,
                 'timeout' => $http->timeout,
                 'maxInstances' => $http->maxInstances,
-            ] + (($status?->http[$http->name]['error'] ?? null) !== null ? ['error' => $status->http[$http->name]['error']] : []);
+            ] + (($read[$http->name]['error'] ?? null) !== null ? ['error' => $read[$http->name]['error']] : []);
         }
         return $json;
     }

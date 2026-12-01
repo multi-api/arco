@@ -69,13 +69,13 @@ unless the user explicitly says otherwise for the case at hand.
   `PORT`. Queues and schedules POST to routes of the app under `/_arco/`, which the public endpoint never serves.
   See [Go apps](#go-apps-arcojson).
 - **HTTP functions:** `http('reports', routes: ['/api/v1/usage'], timeout:, memory:, maxInstances:)` (Laravel apps
-  only; `arco.php` only, not a config layer) deploys `<app>-<env>-http-<name>` behind a public Function URL on the
+  only; `arco.php` or a [config layer](config-layer.md#http-functions)'s `http`, not `arco.json`) deploys `<app>-<env>-http-<name>` behind a public Function URL on the
   `live` alias that serves only the listed routes (other paths answer 404 with `x-arco-http: not-served`); the user
   must authenticate in the app. Config errors: `config.http_requires_laravel`, `config.http_name_invalid`,
   `config.http_name_too_long`, `config.http_routes_missing`, `config.http_route_invalid`, `config.http_timeout_invalid`,
   `config.http_memory_invalid`, `config.http_max_instances_invalid`. `deploy --json` and `remove --json` results always
   carry `"http"` (`{}` when none): name to `{function, url}`, only for functions that passed this deploy's check.
-  `deploy.http_failed` also covers the pre-check: a new version is invoked itself with a `GET /.arco-http-check` event before the alias moves, and a version that fails it never takes the alias and a new function never gets its URL. `info --json` has `http`: name to `{function, url (or null), routes, memory, timeout, maxInstances}`, and an entry may
+  `deploy.http_failed` also covers the pre-check: a new version is invoked itself with a `GET /.arco-http-check` event before the alias moves, and a version that fails it never takes the alias and a new function never gets its URL. `info --json` and `info --resources --json` (0.28) have `http`: name to `{function, url (or null), routes, memory, timeout, maxInstances}`, and an entry may
   carry an `error` code when the URL could not be read (`info.http_denied` names `lambda:GetFunctionUrlConfig`).
   Steps and warnings: `deploy.step_http`, `deploy.http_ready` (`{name, function, version, url}`), `deploy.http_failed`
   (`{name, function, error}`: a failed check, an AWS error while activating, or a missing URL; the previous version
@@ -254,7 +254,7 @@ Flags shared by many commands:
 |---|---|---|
 | `deploy` | Build, upload, run deploy commands, deploy, verify (rollback on failure), then workers, scheduler, domains | `--env`, `--profile`, `-y/--yes` (create a new environment), `--json`, `--package=<zip>` (deploy a prebuilt zip), `--migrate` (add `migrate --force` to this deploy's deploy commands; Laravel only), `--no-deploy-commands` (not with `--migrate`), `--dns-profile=<p>`, `--cloudflare-token=<t>`, `--permissions-boundary=<arn>`, `--config-layer=<path>`, `--force` (dangerous, see ground rules), `--force-dns` (dangerous) |
 | `package` | Build the zip only (`.arco/build/arco-<app>-<env>.zip`) | `--env`, `-o/--output=<path>`, `--config-layer=<path>` |
-| `info` | Resolved settings with their source, URL, live revision; validation | `--env`, `--profile`, `--json` (with a tenant stack it adds `tenantDomains`), `--resources` (every AWS resource tagged for the environment, each with `source` and `options`, plus `variables`, `config`, `schedules` and `scheduler` (`{every, paused}` or `null`); `tag:GetResources`), `--permissions-boundary=<arn>`, `--config-layer=<path>` |
+| `info` | Resolved settings with their source, URL, live revision; validation | `--env`, `--profile`, `--json` (with a tenant stack it adds `tenantDomains`), `--resources` (every AWS resource tagged for the environment, each with `source` and `options`, plus `variables`, `config` (kinds include `http`), `schedules`, `scheduler` (`{every, paused}` or `null`) and `http`; `tag:GetResources`), `--permissions-boundary=<arn>`, `--config-layer=<path>` |
 | `remove` | Delete the web function, endpoint, console, workers, execution role, scheduler rule, network connector and the domain stack, DNS aliases and an Arco-requested certificate. With `tenantDomains()` it disables the mediator, counts customer domains and deletes them only with `--force`. Keeps queues, buckets, tables, SSM parameters, log groups and the code bucket. Fails with `remove.leftovers` when anything else is left; run again to finish | `--env`, `--profile`, `-y/--yes`, `--json`, `--no-wait-interfaces` (keep the execution role instead of waiting for VPC network interfaces), `--dns-profile`, `--cloudflare-token`, `--config-layer=<path>`, `--force` (with `tenantDomains()`, the only way to delete customer domains; otherwise a deprecated spelling of `--yes`; never add it on your own) |
 | `logs` | Web, console, worker and HTTP function logs merged | `--env`, `--profile`, `-f/--follow`, `--since=10m` (`30s`, `10m`, `2h`, `1d` or a date; bare numbers are rejected), `--until` (not with `--follow`), `--level=debug\|info\|warning\|error`, `--request=<id>`, `--filter=<text>`, `--source=all\|web\|console\|queues\|http`, `--console`, `--queue=<name>`, `--platform`, `--config-layer=<path>`, `--json` |
 | `tenants:restore` | Enable the tenant domains mediator `<app>-<env>-tenants` again after a stopped `remove` (deletes its reserved concurrency of 0 after the ownership checks; AWS) | `--env`, `--profile`, `--config-layer=<path>`, `--json` |
@@ -266,10 +266,10 @@ Flags shared by many commands:
 
 `--config-layer=<path>` (or `ARCO_CONFIG_LAYER`, the flag wins; empty or blank means the other one) on `deploy`,
 `package`, `info`, `remove`, `logs`, `scheduler:pause`, `scheduler:resume` and `tenants:restore` merges a JSON file over `arco.php`, or replaces a missing `arco.php`. It adds queues,
-buckets, tables, variables, domains and settings and never overrides `arco.php`: a different value is
+buckets, tables, HTTP functions, variables, domains and settings and never overrides `arco.php`: a different value is
 `config.layer_conflict` before any AWS call. Every other command ignores the flag and the variable, so do not expect
 `queue:list` or the editing commands to see layer entries. A layer queue, storage or table with `adopt: true` imports
-a retained resource of this app and environment. `--json` errors carry `error.params` when the key has params
+a retained resource of this app and environment. A layer `http` (name to `{routes, timeout, memory, maxInstances, adopt}`; Laravel apps, never `arco.json`) declares an HTTP function; a name `arco.php` declares is a `config.layer_conflict` of kind `http` unless `adopt: true`. `--json` errors carry `error.params` when the key has params
 (`config.layer_conflict`: `{kind, name, file}`). Format, merge rules and adoption: [Config layer](config-layer.md).
 
 ### Go apps (`arco.json`)
@@ -785,7 +785,7 @@ not. The most common ones:
 | `config.layer_schema`, `config.layer_invalid` | The layer has no `schema: 1`, or an unknown key, a wrong type or bad JSON (`path` is a JSON pointer) | Fix the layer at `path` ([Config layer](config-layer.md)) |
 | `config.layer_missing` | No `arco.php` and the layer lacks `name` or `region` | Add the key to the layer |
 | `config.layer_environment` | `--env` is not the layer's environment | Drop `--env` or use the layer's |
-| `config.layer_conflict` | The layer sets differently something `arco.php` or `arco.json` sets (`kind`: `name`, `region`, `setting`, `variable`, `queue`, `storage`, `table`, `schedule`) | Remove it from one of them; every conflict is listed |
+| `config.layer_conflict` | The layer sets differently something `arco.php` or `arco.json` sets (`kind`: `name`, `region`, `setting`, `variable`, `queue`, `storage`, `table`, `schedule`, `http`) | Remove it from one of them; every conflict is listed |
 | `config.both_files` | `arco.php` and `arco.json` at the project root | Keep one: `arco.php` for PHP apps, `arco.json` for Go apps. Ask the user which |
 | `config.json_invalid` | `arco.json` has bad JSON, an unknown key or a wrong type (`pointer` is a JSON pointer) | Fix `arco.json` at `pointer` ([`arco.json`](configuration.md#arcojson)) |
 | `config.json_missing` | Neither `arco.json` nor the layer sets `name` or `region` | Add the key to `arco.json` |

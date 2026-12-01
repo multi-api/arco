@@ -1601,6 +1601,21 @@ final class AwsDeployer implements Deployer
         return $paused;
     }
 
+    public function httpStatus(AppConfig $config): array
+    {
+        $http = [];
+        $httpFunctions = $config->http === [] ? null : $this->httpFunctions();
+        foreach ($config->http as $entry) {
+            try {
+                $http[$entry->name] = ['url' => $httpFunctions?->url($config->httpFunctionName($entry->name)), 'error' => null];
+            } catch (AwsException $e) {
+                // Unknown (e.g. without lambda:GetFunctionUrlConfig), never "not deployed yet".
+                $http[$entry->name] = ['url' => null, 'error' => $e->getAwsErrorCode() ?? 'UnknownError'];
+            }
+        }
+        return $http;
+    }
+
     public function schedulerPaused(AppConfig $config): ?bool
     {
         if ($config->scheduler === null) {
@@ -1948,16 +1963,7 @@ final class AwsDeployer implements Deployer
         if (RevisionFactory::usesVpc($config)) {
             $endpoints = $config->vpc?->endpointIds() === [] ? [] : $this->endpointStatus($config);
         }
-        $http = [];
-        $httpFunctions = $config->http === [] ? null : $this->httpFunctions();
-        foreach ($config->http as $entry) {
-            try {
-                $http[$entry->name] = ['url' => $httpFunctions?->url($config->httpFunctionName($entry->name)), 'error' => null];
-            } catch (AwsException $e) {
-                // Unknown (e.g. without lambda:GetFunctionUrlConfig), never "not deployed yet".
-                $http[$entry->name] = ['url' => null, 'error' => $e->getAwsErrorCode() ?? 'UnknownError'];
-            }
-        }
+        $http = $this->httpStatus($config);
         $located = $this->located($config);
         return new AppStatus(
             $config->functionName(),

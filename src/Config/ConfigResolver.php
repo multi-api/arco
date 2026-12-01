@@ -121,7 +121,7 @@ final class ConfigResolver
         $cloud = $layer->entry ?? [];
         $cloudSettings = $cloud['settings'] ?? [];
         /** @var array<string, list<array{key: string, params: array<string, string>}>> $conflicts by kind, reported in this order */
-        $conflicts = ['name' => [], 'region' => [], 'setting' => [], 'variable' => [], 'queue' => [], 'storage' => [], 'table' => [], 'schedule' => []];
+        $conflicts = ['name' => [], 'region' => [], 'setting' => [], 'variable' => [], 'queue' => [], 'storage' => [], 'table' => [], 'schedule' => [], 'http' => []];
         /** @var list<array{key: string, params: array<string, string|int>}> $notes */
         $notes = [];
 
@@ -229,7 +229,8 @@ final class ConfigResolver
         $appHttp = $raw['http'] ?? [];
         /** @var array<string, array<string, mixed>|false> $envHttp */
         $envHttp = $env['http'] ?? [];
-        $http = self::http(self::mergeNamed($appHttp, $envHttp));
+        [$mergedHttp] = self::layerNamed('http', self::mergeNamed($appHttp, $envHttp), $envHttp, $cloud['http'] ?? [], $sources, $conflicts, $notes);
+        $http = self::http($mergedHttp);
         /** @var array<string, array<string, mixed>|false> $appSchedules */
         $appSchedules = $raw['schedules'] ?? [];
         $envSchedules = $env['schedules'] ?? [];
@@ -431,7 +432,7 @@ final class ConfigResolver
      * declares is a conflict, except for an `adopt` entry, which waits (a note) until arco.php lets it go.
      * `adopt` never reaches the options: the names to adopt are returned apart. Also records each name's source.
      *
-     * @param 'queue'|'storage'|'table'|'schedule' $kind
+     * @param 'queue'|'storage'|'table'|'schedule'|'http' $kind
      * @param array<string, array<string, mixed>> $merged arco.php's entries, environment level merged over the app's
      * @param array<string, array<string, mixed>|false> $envLevel arco.php's environment level, for the sources
      * @param array<string, array<string, mixed>> $layerEntries

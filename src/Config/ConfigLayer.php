@@ -37,6 +37,8 @@ final readonly class ConfigLayer
         'maintenance' => 'string',
     ];
     private const SCHEDULE = ['every' => 'string', 'route' => 'string', 'timeout' => 'int', 'adopt' => 'bool'];
+    /** Layer only: http() is a PHP-app feature, so arco.json keeps `unknown key` for it. */
+    private const HTTP = ['routes' => 'strings', 'timeout' => 'int', 'memory' => 'int', 'maxInstances' => 'int', 'adopt' => 'bool'];
     private const STORAGE = [
         'public' => 'strings', 'expire' => 'intmap', 'cors' => 'strings', 'existing' => 'string',
         'default' => 'bool', 'adopt' => 'bool',
@@ -44,7 +46,7 @@ final readonly class ConfigLayer
     private const TABLE = ['ttl' => 'string', 'existing' => 'string', 'adopt' => 'bool'];
 
     /**
-     * @param array{settings?: array<string, mixed>, variables?: array<string, string>, permissions?: list<array<string, mixed>>, domains?: list<string>, queues?: array<string, array<string, mixed>>, schedules?: array<string, array<string, mixed>>, storage?: array<string, array<string, mixed>>, tables?: array<string, array<string, mixed>>} $entry the environment's array as written, `adopt` included
+     * @param array{settings?: array<string, mixed>, variables?: array<string, string>, permissions?: list<array<string, mixed>>, domains?: list<string>, queues?: array<string, array<string, mixed>>, schedules?: array<string, array<string, mixed>>, http?: array<string, array<string, mixed>>, storage?: array<string, array<string, mixed>>, tables?: array<string, array<string, mixed>>} $entry the environment's array as written, `adopt` included
      */
     public function __construct(
         public string $path,
@@ -112,7 +114,7 @@ final readonly class ConfigLayer
 
         self::checkEntry($entry, $base, layer: true);
 
-        /** @var array{settings?: array<string, mixed>, variables?: array<string, string>, permissions?: list<array<string, mixed>>, domains?: list<string>, queues?: array<string, array<string, mixed>>, schedules?: array<string, array<string, mixed>>, storage?: array<string, array<string, mixed>>, tables?: array<string, array<string, mixed>>} $entry */
+        /** @var array{settings?: array<string, mixed>, variables?: array<string, string>, permissions?: list<array<string, mixed>>, domains?: list<string>, queues?: array<string, array<string, mixed>>, schedules?: array<string, array<string, mixed>>, http?: array<string, array<string, mixed>>, storage?: array<string, array<string, mixed>>, tables?: array<string, array<string, mixed>>} $entry */
         return new self($path, $name, $region, $environment, $entry);
     }
 
@@ -135,6 +137,7 @@ final readonly class ConfigLayer
                 'domains' => self::checkStrings($value, $at),
                 'queues' => self::checkNamed($value, $at, self::QUEUE, $allowFalse),
                 'schedules' => self::checkNamed($value, $at, self::SCHEDULE, $allowFalse),
+                'http' => $layer ? self::checkNamed($value, $at, self::HTTP, $allowFalse) : throw self::invalid($at, 'unknown key'),
                 'storage' => self::checkNamed($value, $at, self::STORAGE, $allowFalse),
                 'tables' => self::checkNamed($value, $at, self::TABLE, $allowFalse),
                 default => throw self::invalid($at, 'unknown key'),

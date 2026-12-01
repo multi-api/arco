@@ -3,7 +3,7 @@
 The config layer is a JSON document that Arco merges over `arco.php` (or, for a [process app](configuration.md#process-runtime-go),
 over `arco.json`), or uses alone when there is neither.
 It exists for tools that manage resources outside your code (a dashboard, a platform such as Arco Cloud): they write
-the queues, buckets, tables, variables and domains they own into a layer and pass it to Arco at deploy time, and
+the queues, buckets, tables, HTTP functions, variables and domains they own into a layer and pass it to Arco at deploy time, and
 never edit `arco.php`. Without a layer Arco behaves exactly as before; nothing here changes a deploy that does not
 use one.
 
@@ -50,7 +50,8 @@ ARCO_CONFIG_LAYER=layer.json vendor/bin/arco deploy
       "domains": ["shop.example.com"],
       "queues":  { "emails": { "timeout": 60, "tries": 3, "dlq": true } },
       "storage": { "uploads": { "public": ["avatars/"], "adopt": true } },
-      "tables":  { "state": { "ttl": "expires_at" } }
+      "tables":  { "state": { "ttl": "expires_at" } },
+      "http":    { "reports": { "routes": ["/api/v1/usage", "/webhooks/*"], "timeout": 30, "memory": 1024, "maxInstances": 5 } }
     }
   }
 }
@@ -75,6 +76,7 @@ code:
 | `storage` | object of storage name to options |
 | `tables` | object of table name to options |
 | `schedules` | object of schedule name to options; process apps only |
+| `http` | object of HTTP function name to options; Laravel apps only. A layer key only: `arco.json` refuses it (`unknown key`) |
 
 ### `settings`
 
@@ -132,6 +134,29 @@ over from `arco.json` (see [Moving a schedule](#moving-a-schedule)), and a layer
 with `validation.schedules_php`. What schedule
 and queue route options mean is in [Process runtime (Go)](configuration.md#schedules).
 
+### HTTP functions
+
+`http` takes the options of [`http()`](configuration.md#http-functions), keyed by the function's name (the name
+becomes `<app>-<env>-http-<name>`):
+
+| Option | Type |
+|---|---|
+| `routes` | list of strings: exact paths, or prefixes ending in `/*`. Required, as in `http()` (`config.http_routes_missing` when absent or empty) |
+| `timeout`, `memory`, `maxInstances` | integer; Arco's defaults apply when absent (30 s, 1024 MB, no reserved concurrency) |
+| `adopt` | boolean |
+
+Each entry is an object, `false` is not accepted and unknown options are `config.layer_invalid`. The merged
+configuration goes through the same validation as `http()` in `arco.php` (`config.http_name_invalid`,
+`config.http_name_too_long`, `config.http_routes_missing`, `config.http_route_invalid`, `config.http_timeout_invalid`,
+`config.http_memory_invalid`, `config.http_max_instances_invalid`) and a layer `http` on a process app fails with
+`config.http_requires_laravel`. A name `arco.php` declares is a conflict of kind `http`, except with `adopt: true`:
+the entry then waits (`config.layer_adopt_waiting`, kind `http`) until `arco.php` stops declaring the name, and is
+used from then on. An HTTP function holds no data and nothing is imported, so `adopt` only avoids the conflict: the
+deploy that sees the name in the layer instead of `arco.php` updates the same function in place (same name, same
+tags). An entry that leaves the layer is deleted by the next deploy, like one that leaves `arco.php`
+(`deploy.http_removed`). A layer without `arco.php` may carry `http` too. `adopt` is not an option of the resolved
+function: `info --resources --json` lists `{routes, timeout, memory, maxInstances}` with source `cloud`.
+
 ### Strictness
 
 Unknown keys, wrong types and JSON that does not parse fail with `config.layer_invalid` (`{path, reason}`), where
@@ -153,7 +178,7 @@ count). The layer never overrides: a different value is a conflict and the comma
 | `name`, `region` | The layer's value must equal `arco.php`'s when both are set |
 | each `settings` key | Not set by `arco.php` (default) takes the layer's value; equal is fine; different is a conflict. A setting `arco.php` sets to `false` (`scheduler(false)`, `vpc(false)`) counts as set |
 | each variable | The same, per name |
-| `queues`, `storage`, `tables`, `schedules` | A name `arco.php` does not declare is added after `arco.php`'s entries; the same name is a conflict, except `adopt`. An environment-level `queue('x', false)` in `arco.php` (`"x": false` in an `arco.json` environment) frees the name: the layer may then declare `x` |
+| `queues`, `storage`, `tables`, `schedules`, `http` | A name `arco.php` does not declare is added after `arco.php`'s entries; the same name is a conflict, except `adopt`. An environment-level `queue('x', false)` in `arco.php` (`"x": false` in an `arco.json` environment) frees the name: the layer may then declare `x` |
 | `domains` | Appended after `arco.php`'s list. A domain in both is not a conflict: it is listed once, with `arco.php` as its source |
 | `permissions` | Appended |
 
@@ -161,9 +186,9 @@ count). The layer never overrides: a different value is a conflict and the comma
 asks, so `arco.php`'s first queue stays the default.
 
 Every conflict is listed, one per line, in this order of kinds. Each is `config.layer_conflict` with params
-`{kind, name, file}`, where `kind` is `name`, `region`, `setting`, `variable`, `queue`, `storage`, `table` or `schedule` and
+`{kind, name, file}`, where `kind` is `name`, `region`, `setting`, `variable`, `queue`, `storage`, `table`, `schedule` or `http` and
 `name` is the layer's name or region, the setting's key, the variable's name (never its value) or the queue, storage,
-table or schedule name, and `file` is the project's file (`arco.php`, or `arco.json` for a process app). In `--json`, the error carries the first conflict's key and params.
+table, schedule or HTTP function name, and `file` is the project's file (`arco.php`, or `arco.json` for a process app). In `--json`, the error carries the first conflict's key and params.
 
 ### Over `arco.json`
 
@@ -249,12 +274,14 @@ without it. `adopt` is not an option of the resolved schedule: `info --resources
   function carry their queue's options. A distribution, its certificate (also a reused one) and its CloudFront
   function carry the domains: `{domains, dns, certificate}`, with `arco.php` as source if any domain comes from there,
   `cloud` if every domain comes from the layer.
+  An HTTP function's Lambda (`<app>-<env>-http-<name>`) carries its entry's `source` and `{routes, timeout, memory,
+  maxInstances}`, like the `http` item of `config`.
   The console function reports the stored value: `console: null` when only the scheduler turns the console on.
 - `variables`: `[{"name", "source"}]`, sorted by name. Never values.
 - `config`: every item the resolved configuration declares, deployed or not, `[{kind, name, source, options}]` with
   `kind` one of `queue`, `storage`, `table`, `cache`, `failedJobsTable`, `console`, `scheduler`, `domain`, `tenantDomains`,
-  `vpc`, `schedule` (`name` is the queue, storage, table or schedule name as configured, the domain, or the kind for the
-  singletons; a domain's options are `{domain, dns, certificate}`, a schedule's `{every, route, timeout}`, and
+  `vpc`, `schedule`, `http` (`name` is the queue, storage, table, schedule or HTTP function name as configured, the domain, or the kind for the
+  singletons; a domain's options are `{domain, dns, certificate}`, a schedule's `{every, route, timeout}`, an HTTP function's `{routes, timeout, memory, maxInstances}` (listed last), and
   `tenantDomains` (listed after the domains, only when `tenantDomains()` or the layer's `tenantDomainTarget` is
   configured) has `{target}` and the `source` of the target). A queue's
   options have `route`: its route in a process app, `null` in a PHP app. Schedule rules (`events:rule`) are listed as
@@ -272,6 +299,12 @@ without it. `adopt` is not an option of the resolved schedule: `info --resources
   nor `tenantDomains()`, which makes no extra call). `tenants` is the number of customer domains the environment owns,
   `null` when it could not be counted (`cloudfront:ListDistributionTenants` refused, for example); the stack lookup
   never fails the command. It reads the stack (`cloudformation:DescribeStacks`) and lists the distribution's tenants.
+- `http` (0.28, after `tenantDomains`, before a possible `error`): the same object as in `arco info --json`, name to
+  `{function, url, routes, memory, timeout, maxInstances}` (`{}` without HTTP functions, whether they come from
+  `arco.php` or the layer). `url` is the Function URL of the `live` alias, `null` when the function or its URL does not
+  exist or no profile resolves, and an entry carries an `error` code when the URL could not be read
+  (`lambda:GetFunctionUrlConfig`, one call per function); that never fails the command. Use `config` items of kind
+  `http` to tell which entries come from the layer (`source` `cloud`).
 
 `arco info --json` has `runtime` (`{"kind": "php"}`, or `{"kind": "process", "language": "go", "command": [...],
 "healthPath": "/"}`) and `schedules`, the resolved schedules: `[{name, every, expression, route, timeout, rule,

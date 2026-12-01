@@ -240,4 +240,13 @@ interface Deployer
      * @throws \Aws\Exception\AwsException a refused or failed lookup
      */
     public function schedulerPaused(AppConfig $config): ?bool;
+
+    /**
+     * The Function URL of each http() entry's live alias, by name, without reading the rest of the status: what
+     * `info --resources` reports. url is null when the function or its URL does not exist; error is the AWS error
+     * code when it could not be read (never "not deployed yet"). Empty without http() entries.
+     *
+     * @return array<string, array{url: ?string, error: ?string}>
+     */
+    public function httpStatus(AppConfig $config): array;
 }
