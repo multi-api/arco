@@ -38,14 +38,14 @@ Upgrading from an earlier Arco? [Upgrading](upgrading.md) lists every change to 
 ## Names and ownership
 
 Arco names every resource after `<app>-<env>`: the web function `<app>-<env>`, the console function
-`<app>-<env>-console`, one worker `<app>-<env>-queue-<queue>` per queue, the execution role
+`<app>-<env>-console`, one worker `<app>-<env>-queue-<queue>` per queue, one HTTP function `<app>-<env>-http-<name>` per `http()` entry, the execution role
 `arco-<app>-<env>`, the scheduler rule `arco-<app>-<env>-scheduler`, the stacks `arco-<app>-<env>` and
 `arco-<app>-<env>-resources`. So that these names never collide across apps and environments:
 
 - app and environment names must not end in `-console`, `-resources`, `-scheduler` or `-host`, and must
   not contain `-queue-`. The same holds for `<app>-<env>` as a whole when it would name another app's
   resource: app `shop-prod` with environment `queue-emails` (a worker of `shop`/`prod`), app `shop-eu` with
-  environment `console` (the console function of `shop`/`eu`). Validation names the rule that a name breaks.
+  environment `console` (the console function of `shop`/`eu`), app `shop-prod` with environment `http-x` (an HTTP function of `shop`/`prod`). `-http-` (or a name ending in `-http`, whose console and workers would be HTTP entries) is refused only where it could belong to another environment's HTTP function, that is when what comes before it contains a hyphen (`shop-prod-http-x`, `shop` + `prod-http`); `my-http-api` and `my-http` + `prod` are fine. Validation blames the app name, the environment name, or the pair, by where the `-http-` lies. Validation names the rule that a name breaks.
 - hyphens are otherwise allowed, so app `shop-eu` with environment `prod` and app `shop` with environment
   `eu-prod` share every name. Arco tells them apart by the `arco:app` and `arco:environment` tags it puts
   on everything it creates: before a deploy changes, or `arco remove` deletes, a function, role or
@@ -1311,7 +1311,7 @@ Web Function (and its custom domain, if any).
 
 | Option | Default | What it does |
 |---|---|---|
-| `routes:` | required | Absolute paths the function serves: exact (`/api/v1/usage`) or a prefix ending in `/*` (`/hooks/*`, which matches only below the prefix). No query string and no `{param}` syntax: the app's own router still resolves the request, the list only decides what reaches it |
+| `routes:` | required | Absolute paths the function serves: exact (`/api/v1/usage`) or a prefix ending in `/*` (`/hooks/*`, which matches only below the prefix). Written decoded (`/a b`, not `/a%20b`: a route with `%` is refused, because requests are matched on the decoded path). No query string and no `{param}` syntax: the app's own router still resolves the request, the list only decides what reaches it |
 | `timeout:` | 30 | Seconds (1 to 900) |
 | `memory:` | 1024 | MB (128 to 10240); Lambda gives CPU in proportion |
 | `maxInstances:` | none | Reserved concurrency of the function (at least 1). It is taken from the account's unreserved Lambda concurrency pool, so it cannot be set higher than what the account has left. Not setting it lifts **any** reserved concurrency the function has, including one set outside Arco (console or API), on every deploy |

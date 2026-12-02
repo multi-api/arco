@@ -13,6 +13,8 @@ final readonly class HttpConfig
         public int $memory = 1024,
         /** null: no reserved concurrency */
         public ?int $maxInstances = null,
+        /** @var list<string> labels such as `(int)` of `routes` entries that were not strings; only the Validator reads them */
+        public array $invalidRoutes = [],
     ) {
     }
 }

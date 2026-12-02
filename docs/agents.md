@@ -72,7 +72,7 @@ unless the user explicitly says otherwise for the case at hand.
   only; `arco.php` or a [config layer](config-layer.md#http-functions)'s `http`, not `arco.json`) deploys `<app>-<env>-http-<name>` behind a public Function URL on the
   `live` alias that serves only the listed routes (other paths answer 404 with `x-arco-http: not-served`); the user
   must authenticate in the app. Config errors: `config.http_requires_laravel`, `config.http_name_invalid`,
-  `config.http_name_too_long`, `config.http_routes_missing`, `config.http_route_invalid`, `config.http_timeout_invalid`,
+  `config.http_name_too_long`, `config.http_routes_missing`, `config.http_route_invalid` (a route that is not a string, or has `%` or other characters that are not valid in a decoded path), `config.http_timeout_invalid`,
   `config.http_memory_invalid`, `config.http_max_instances_invalid`. `deploy --json` and `remove --json` results always
   carry `"http"` (`{}` when none): name to `{function, url}`, only for functions that passed this deploy's check.
   `deploy.http_failed` also covers the pre-check: a new version is invoked itself with a `GET /.arco-http-check` event before the alias moves, and a version that fails it never takes the alias and a new function never gets its URL. `info --json` and `info --resources --json` (0.28) have `http`: name to `{function, url (or null), routes, memory, timeout, maxInstances}`, and an entry may
@@ -80,7 +80,7 @@ unless the user explicitly says otherwise for the case at hand.
   Steps and warnings: `deploy.step_http`, `deploy.http_ready` (`{name, function, version, url}`), `deploy.http_failed`
   (`{name, function, error}`: a failed check, an AWS error while activating, or a missing URL; the previous version
   stays live, a new function loses its URL), `deploy.http_cleanup_failed` (`{name, function, error}`: the URL may still
-  be public, fix the permission and deploy again), `deploy.http_concurrency_failed`
+  be public, fix the permission and deploy again), `deploy.http_cleanup_and_rollback_failed` (`{name, function, previous, cleanup, rollback}`: the clean-up and putting the alias back both failed; check the URL and the alias in AWS), `deploy.http_concurrency_failed`
   (`{name, function, error}`: warning; the function is live and its URL works but its reserved concurrency could not be
   set or lifted, check `lambda:*FunctionConcurrency`), `deploy.http_removed` (`{name, function}`),
   `deploy.http_remove_failed` (`{name, function, error}`), `deploy.http_missing` (`{function}`),
@@ -479,7 +479,7 @@ an environment).
 
 | Method | Notes |
 |---|---|
-| `App::make(string $name)` | Lowercase letters, digits, hyphens, starting with a letter; `<app>-<env>` at most 56 characters; must not end in `-console`, `-resources`, `-scheduler`, `-host` or contain `-queue-` |
+| `App::make(string $name)` | Lowercase letters, digits, hyphens, starting with a letter; `<app>-<env>` at most 56 characters; must not end in `-console`, `-resources`, `-scheduler`, `-host` or contain `-queue-`, nor give `<app>-<env>` a `-http-` after a hyphen (`shop-prod-http-x`) |
 | `region(string)` | Required. One of `us-east-1`, `us-east-2`, `us-west-2`, `ap-northeast-1`, `eu-west-1`. Cannot change for a deployed environment (`deploy.region_changed`): use a new environment name instead |
 | `environment(string $name, ?callable $configure)` | Environment names follow the app name rules |
 | `exclude(array)` / `include(array)` | Packaging globs anchored at the project root (`docs/**`, `**/*.log`); `.env*` can never be included |

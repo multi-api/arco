@@ -3,6 +3,25 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.28.1
+
+Released 2026-12-01. Public suffix list `VERSION: 2026-12-01_05-58-15_UTC` (unchanged). The real-AWS end-to-end run was not
+done for this release (validation and error handling only). Some configurations are now refused: see
+[Upgrading to 0.28.1](docs/upgrading.md#upgrading-to-0281).
+
+- **Changed:** an HTTP function route with `%` is refused with `config.http_route_invalid`: requests are matched on the
+  decoded path, so such a route never matched. Write routes decoded (`/a b`, not `/a%20b`); the message says so.
+- **Changed:** a route in `routes` that is not a string is now refused as `config.http_route_invalid` (its `route` param
+  is the type, such as `(int)`). `routes: ['/a', 5]` used to deploy with the `5` dropped silently; `routes: [5]` was
+  reported as `config.http_routes_missing`.
+- **Changed:** app and environment names whose `<app>-<env>` could be another environment's HTTP function are refused
+  (`-http-`, or a name ending in `-http`, after a part that contains a hyphen, like `shop-prod-http-x` or `shop` + `prod-http`, also across the joining hyphen; the error names the app, the environment or the pair by where it lies); names that
+  collide with nothing, such as `my-http-api`, still deploy:
+  `validation.app_name_http`, `validation.environment_name_http` and `validation.function_name_http`.
+- **Fixed:** when an HTTP function's activation failed and both the clean-up (the URL may still be public) and putting
+  the alias back failed, the clean-up error was lost. The deploy now stops with `deploy.http_cleanup_and_rollback_failed`
+  (`{name, function, previous, cleanup, rollback}`).
+
 ## 0.28.0
 
 Released 2026-12-01. Public suffix list `VERSION: 2026-12-01_05-58-15_UTC` (unchanged). The real-AWS end-to-end run was not

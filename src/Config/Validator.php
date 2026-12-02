@@ -18,7 +18,7 @@ final class Validator
 
     /**
      * Endings of the names Arco derives from <app>-<environment> for its other resources (console
-     * function, resources stack, scheduler rule, CloudFront function); `-queue-` marks a worker.
+     * function, resources stack, scheduler rule, CloudFront function); `-queue-` marks a worker, `-http-` an HTTP function.
      */
     public const RESERVED_SUFFIXES = ['-console', '-resources', '-scheduler', '-host'];
 
@@ -74,8 +74,8 @@ final class Validator
 
     /**
      * App and environment names that would collide with a name Arco gives another resource of some
-     * app and environment: ending in a reserved suffix, or containing `-queue-` (also across the
-     * hyphen that joins them).
+     * app and environment: ending in a reserved suffix, or containing `-queue-`, or `-http-` where another
+     * environment's HTTP function could start (also across the hyphen that joins them).
      */
     private static function addReservedNameErrors(AppConfig $config, ValidationResult $result): void
     {
@@ -104,6 +104,39 @@ final class Validator
         if (! $queue && str_contains($config->functionName(), '-queue-')) {
             $result->error('validation.function_name_queue', ['app' => $config->app, 'environment' => $config->environment, 'function' => $config->functionName()]);
         }
+        $blame = self::httpCollisions($config->app, $config->functionName());
+        foreach (['app' => $config->app, 'environment' => $config->environment] as $kind => $name) {
+            if (in_array($kind, $blame, true)) {
+                $result->error("validation.{$kind}_name_http", ['name' => $name]);
+            }
+        }
+        if (in_array('function', $blame, true)) {
+            $result->error('validation.function_name_http', ['app' => $config->app, 'environment' => $config->environment, 'function' => $config->functionName()]);
+        }
+    }
+
+    /**
+     * Which names make `<app>-<env>` possibly another environment's HTTP function (`<app>-<environment>-http-<name>`,
+     * or its console or worker, which is `<app>-<environment>-http` plus `-console` or `-queue-x`): `-http-` (or an
+     * ending in `-http`) after something that is itself an `<app>-<environment>`, so with a hyphen. `-http-` as the
+     * app's own words (`my-http-api` + `prod`) collides with nothing. Each occurrence is blamed by where it lies: wholly
+     * inside the app name, wholly inside the environment name (after the joining hyphen), or across the join.
+     *
+     * @return list<'app'|'environment'|'function'>
+     */
+    private static function httpCollisions(string $app, string $function): array
+    {
+        $blame = [];
+        $joined = $function . '-';
+        $offset = 0;
+        while (($at = strpos($joined, '-http-', $offset)) !== false) {
+            $offset = $at + 1;
+            if (! str_contains(substr($joined, 0, $at), '-')) {
+                continue;
+            }
+            $blame[] = $at + 6 <= strlen($app) ? 'app' : ($at > strlen($app) ? 'environment' : 'function');
+        }
+        return array_values(array_unique($blame));
     }
 
     private function validatePhpRuntime(AppConfig $config, string $projectDir, ValidationResult $result): void
@@ -520,11 +553,11 @@ final class Validator
             if (strlen($config->httpFunctionName($name)) > 64) {
                 $result->error('config.http_name_too_long', ['name' => $name, 'function' => $config->httpFunctionName($name)]);
             }
-            if ($http->routes === []) {
+            if ($http->routes === [] && $http->invalidRoutes === []) {
                 $result->error('config.http_routes_missing', ['name' => $name]);
             }
-            foreach ($http->routes as $route) {
-                if (! HttpRoutes::valid($route)) {
+            foreach ([...$http->routes, ...$http->invalidRoutes] as $route) {
+                if (in_array($route, $http->invalidRoutes, true) || ! HttpRoutes::valid($route)) {
                     $result->error('config.http_route_invalid', ['name' => $name, 'route' => $route]);
                 }
             }

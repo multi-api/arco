@@ -90,7 +90,8 @@ final class HttpFunctions
      * and a new function never gets its URL. A failed check, or an error on the way (any Throwable), removes
      * whatever this call created (the URL, the statements; never what was there before), puts the alias back on
      * $previous when this call moved it, reports deploy.http_failed and returns null. A clean-up that itself
-     * fails is rethrown after the report, since the URL may still be public.
+     * fails is rethrown after the report, since the URL may still be public (with the rollback's error too when
+     * both fail: deploy.http_cleanup_and_rollback_failed).
      * Reserved concurrency is only touched after the check passes; a failure there is the warning
      * deploy.http_concurrency_failed and the function stays live (deploy.http_ready follows).
      *
@@ -121,7 +122,21 @@ final class HttpFunctions
             try {
                 $cleanup = $this->undo($name, $created);
                 if ($moved && $previous !== null) {
-                    $this->function->point($name, $previous);
+                    try {
+                        $this->function->point($name, $previous);
+                    } catch (Throwable $rollback) {
+                        if ($cleanup === null) {
+                            throw $rollback;
+                        }
+                        // Both failed: neither may be lost, the URL may still be public and the alias is on the new version.
+                        throw DeployException::make('deploy.http_cleanup_and_rollback_failed', [
+                            'name' => $http->name,
+                            'function' => $name,
+                            'previous' => $previous,
+                            'cleanup' => Aws::string($cleanup->getAwsErrorMessage()) ?? $cleanup->getMessage(),
+                            'rollback' => $rollback instanceof AwsException ? (Aws::string($rollback->getAwsErrorMessage()) ?? $rollback->getMessage()) : $rollback->getMessage(),
+                        ], $rollback);
+                    }
                 }
             } finally {
                 $onStep('deploy.http_failed', ['name' => $http->name, 'function' => $name, 'error' => $error ?? '']);

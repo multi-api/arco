@@ -11,6 +11,19 @@ composer require multiapi/arco-laravel:^0.28
 vendor/bin/arco info --env=staging     # validation runs here: errors and deprecations name the fix
 ```
 
+## Upgrading to 0.28.1
+
+These refusals only catch configurations that were already broken or dangerous:
+
+- An app or environment whose `<app>-<env>` could be another environment's HTTP function (`-http-` or an ending in
+  `-http` after a part with a hyphen, such as `shop-prod-http-x`) is refused with `validation.app_name_http`,
+  `validation.environment_name_http` or `validation.function_name_http`: rename the app or environment. Names like
+  `my-http-api` are fine.
+- Write HTTP routes decoded (`/a b`, not `/a%20b`): a route with `%` never matched and is now
+  `config.http_route_invalid`.
+- Remove entries of `routes` that are not strings: they were dropped silently before and are now
+  `config.http_route_invalid`.
+
 ## Upgrading to 0.27.0: HTTP functions
 
 Existing configurations need no change. To use `http()` (see [HTTP functions](configuration.md#http-functions)):

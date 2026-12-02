@@ -141,7 +141,7 @@ becomes `<app>-<env>-http-<name>`):
 
 | Option | Type |
 |---|---|
-| `routes` | list of strings: exact paths, or prefixes ending in `/*`. Required, as in `http()` (`config.http_routes_missing` when absent or empty) |
+| `routes` | list of strings: exact paths, or prefixes ending in `/*`, written decoded (no `%`). Required, as in `http()` (`config.http_routes_missing` when absent or empty) |
 | `timeout`, `memory`, `maxInstances` | integer; Arco's defaults apply when absent (30 s, 1024 MB, no reserved concurrency) |
 | `adopt` | boolean |
 

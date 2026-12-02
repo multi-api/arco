@@ -5,7 +5,8 @@ namespace Multiapi\Arco\Config;
 /**
  * The routes an HTTP function serves. A route is an exact absolute path (`/api/usage`) or a prefix ending in
  * `/*` (`/hooks/*` matches `/hooks/x` and `/hooks/x/y`, not `/hooks`). Matching is on the decoded path,
- * case-sensitive, ignoring one trailing slash. No query strings, no `{param}` syntax.
+ * case-sensitive, ignoring one trailing slash. Routes are written decoded (`/a b`, not `/a%20b`), so `%` is not
+ * accepted. No query strings, no `{param}` syntax.
  */
 final class HttpRoutes
 {
@@ -33,6 +34,6 @@ final class HttpRoutes
     public static function valid(string $route): bool
     {
         $path = str_ends_with($route, '/*') ? substr($route, 0, -2) . '/' : $route;
-        return str_starts_with($route, '/') && preg_match('#^/[A-Za-z0-9._~!$&\'()+,;=:@%/-]*$#', $path) === 1;
+        return preg_match('#^/[A-Za-z0-9._~!$&\'()+,;=:@/-]*$#', $path) === 1;
     }
 }
