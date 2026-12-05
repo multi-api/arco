@@ -3,6 +3,16 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.28.2
+
+Released 2026-12-05. Public suffix list `VERSION: 2026-12-05_07-17-00_UTC`. The real-AWS end-to-end run was not done for
+this release (message wording and a test fix only).
+
+- **Fixed:** the messages of a resource that left the configuration (`deploy.http_removed`, `deploy.http_remove_failed`,
+  `deploy.worker_removed`, `deploy.queue_kept`, `deploy.storage_kept`, `deploy.table_kept`, `deploy.table_kept_unknown`)
+  said "no longer in arco.php" even when it came from the config layer or arco.json; they now say "no longer in the
+  configuration". Keys and params are unchanged.
+
 ## 0.28.1
 
 Released 2026-12-01. Public suffix list `VERSION: 2026-12-01_05-58-15_UTC` (unchanged). The real-AWS end-to-end run was not
