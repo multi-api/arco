@@ -16,8 +16,10 @@ use Multiapi\Arco\Build\ProcessBuilder;
 use Multiapi\Arco\Build\ProcessCommandRunner;
 use Multiapi\Arco\Build\ScheduleInspector;
 use Multiapi\Arco\Config\AppConfig;
+use Multiapi\Arco\Config\HttpRoutes;
 use Multiapi\Arco\Config\QueueConfig;
 use Multiapi\Arco\Config\SchedulerInterval;
+use Multiapi\Arco\Deploy\Domains\DomainStack;
 use Multiapi\Arco\Package\ConsoleArtifacts;
 use Multiapi\Arco\Package\ConsolePackager;
 use Multiapi\Arco\Package\Package;
@@ -489,6 +491,8 @@ final class DeployPipeline
                 throw DeployException::make('deploy.http_package_too_large', ['max' => (int) round(ConsoleFunction::MAX_UNZIPPED_BYTES / 1048576)]);
             }
 
+            // Before any AWS change: the behaviors of via: 'domain' functions and the preset's cached paths share one distribution.
+            self::checkHttpViaDomain($config, $preset instanceof CachesPaths ? $preset->cachedPaths() : []);
             // Before any AWS change: resources addressed by name must belong to this app and environment.
             $deployer->checkOwnership($config, $onStep(...));
             // Read-only too: a layer entry with `adopt` whose resource is not provably this environment's.
@@ -621,6 +625,34 @@ final class DeployPipeline
             return new DeployOutcome($result, $verification, $rolledBack, $package->bytes, $ran, $coldStartLookup);
         } finally {
             (new Filesystem())->remove($work);
+        }
+    }
+
+    /**
+     * The path patterns of the via: 'domain' functions and the preset's cached paths become the behaviors of one
+     * distribution: together they must fit its quota (the config check counts only the functions' own), and no route
+     * may sit on a cached path (the first behavior to match would win).
+     *
+     * @param list<string> $cachedPaths
+     *
+     * @throws DeployException config.http_route_cached, config.http_via_domain_too_many_routes
+     */
+    private static function checkHttpViaDomain(AppConfig $config, array $cachedPaths): void
+    {
+        $patterns = [];
+        foreach ($config->httpViaDomain() as $http) {
+            foreach ($http->routes as $route) {
+                foreach ($cachedPaths as $path) {
+                    if (HttpRoutes::overlap($route, $path)) {
+                        throw DeployException::make('config.http_route_cached', ['route' => $route, 'name' => $http->name, 'path' => $path]);
+                    }
+                }
+            }
+            array_push($patterns, ...HttpRoutes::pathPatterns($http->routes));
+        }
+        $count = count(array_unique($patterns)) + count(array_unique($cachedPaths));
+        if ($patterns !== [] && $count > DomainStack::MAX_BEHAVIORS) {
+            throw DeployException::make('config.http_via_domain_too_many_routes', ['count' => $count, 'max' => DomainStack::MAX_BEHAVIORS]);
         }
     }
 

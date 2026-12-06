@@ -74,9 +74,11 @@ final class TenantDomains
      * @param (callable(string): void)|null $onDistribution runs with the distribution id once the stack is
      *     complete, before any DNS change: AwsDeployer lets the distribution invoke the endpoint there
      * @param bool $originAccess sign origin requests; false only behind an emulator
+     * @param list<StackOrigin> $extraOrigins the origins of the HTTP functions served through the domain (DomainStack::httpOrigins())
+     * @param list<StackRoute> $extraRoutes their behaviors
      * @return Infra
      */
-    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null, bool $originAccess = true): array
+    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null, bool $originAccess = true, array $extraOrigins = [], array $extraRoutes = []): array
     {
         $target = self::target($config);
         $stackName = TenantDomainStack::stackName($config);
@@ -91,7 +93,7 @@ final class TenantDomains
         }
 
         $step('domains.step_tenant_distribution', ['stack' => $stackName]);
-        $template = TenantDomainStack::template($config, $endpointDomain, $cachedPaths, $originAccess);
+        $template = TenantDomainStack::template($config, $endpointDomain, $cachedPaths, $originAccess, $extraOrigins, $extraRoutes);
         $outputs = $this->stacks->deployProtected($stackName, DomainStack::body($template), $tags, self::PROTECTED);
         $current = ['target' => $target];
         foreach (['endpoint' => 'RoutingEndpoint', 'distributionId' => 'DistributionId', 'connectionGroupId' => 'ConnectionGroupId'] as $key => $output) {

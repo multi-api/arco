@@ -6,10 +6,27 @@ Upgrade one minor version at a time when you can, read its section below and the
 `multiapi/arco-laravel` release of the same minor, and from 1.0 any 1.x of one works with any 1.x of the other.
 
 ```bash
-composer require --dev multiapi/arco:^0.28
-composer require multiapi/arco-laravel:^0.28
+composer require --dev multiapi/arco:^0.29
+composer require multiapi/arco-laravel:^0.29
 vendor/bin/arco info --env=staging     # validation runs here: errors and deprecations name the fix
 ```
+
+## Upgrading to 0.29.0
+
+Existing configurations need no change. To serve an HTTP function through your domain (`via: 'domain'`, see
+[Serving through the domain](configuration.md#serving-through-the-domain)):
+
+- Upgrade `multiapi/arco-laravel` to `^0.29` together with `multiapi/arco`; `arco deploy` refuses `via: 'domain'`
+  with an older one.
+- Add `lambda:InvokeFunctionUrl` on `*-http-*` functions to the deploy profile, and let `lambda:UpdateFunctionUrlConfig`
+  set `AuthType AWS_IAM` where a `lambda:FunctionUrlAuthType` condition guards it.
+- POST and PUT requests through the domain need the `x-amz-content-sha256` header; keep webhook receivers on
+  `via: 'url'`.
+- Use a shared session store (`database`, `redis` or `dynamodb`) if the HTTP function and the Web Function share
+  sessions.
+- Arco Cloud: the connect template must be version 20 or later, which allows `AWS_IAM` Function URLs and the
+  CloudFront permissions this needs; update the connection before deploying a `via: 'domain'` function.
+- A public Function URL (`via: 'url'`) now ignores `CloudFront-*` request headers; nothing to do.
 
 ## Upgrading to 0.28.1
 

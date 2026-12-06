@@ -48,9 +48,11 @@ final class CustomDomains
      * @param callable(string, array<string, string|int>): void $step
      * @param (callable(string, string): void)|null $onDistribution runs with the distribution id and domain once the
      *     stack is complete, before any DNS change: AwsDeployer locks the endpoint to the distribution there
+     * @param list<StackOrigin> $extraOrigins the origins of the HTTP functions served through the domain (DomainStack::httpOrigins())
+     * @param list<StackRoute> $extraRoutes their behaviors
      * @return list<string> the domains now served
      */
-    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null): array
+    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null, array $extraOrigins = [], array $extraRoutes = []): array
     {
         $stackName = DomainStack::stackName($config);
         $stack = $this->stacks->describe($stackName);
@@ -64,7 +66,7 @@ final class CustomDomains
         $certificate = $this->certificate($config, $step);
 
         $step('domains.step_distribution', ['stack' => $stackName]);
-        $template = DomainStack::template($config, $endpointDomain, $certificate, $cachedPaths, RevisionFactory::protectsEndpoint($config));
+        $template = DomainStack::template($config, $endpointDomain, $certificate, $cachedPaths, RevisionFactory::protectsEndpoint($config), $extraOrigins, $extraRoutes);
         $outputs = $this->stacks->deploy($stackName, DomainStack::body($template), $tags);
         $distribution = $outputs['DistributionDomain'] ?? throw DeployException::make('domains.distribution_missing', ['stack' => $stackName, 'output' => 'DistributionDomain']);
         if ($onDistribution !== null) {

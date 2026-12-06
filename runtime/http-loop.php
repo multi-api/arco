@@ -62,7 +62,7 @@ try {
     }
 
     $runtimeApiClient = 'Multiapi\\Arco\\Laravel\\Queue\\RuntimeApiClient';
-    $server = new $loop($app, new $runtimeApiClient($endpoint), array_values($routes), $telemetry);
+    $server = new $loop($app, new $runtimeApiClient($endpoint), array_values($routes), $telemetry, ($env['ARCO_HTTP_BEHIND_CLOUDFRONT'] ?? '') === '1');
 } catch (\Throwable $e) {
     $fail($e::class . ': ' . $e->getMessage());
 }

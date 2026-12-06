@@ -143,19 +143,22 @@ becomes `<app>-<env>-http-<name>`):
 |---|---|
 | `routes` | list of strings: exact paths, or prefixes ending in `/*`, written decoded (no `%`). Required, as in `http()` (`config.http_routes_missing` when absent or empty) |
 | `timeout`, `memory`, `maxInstances` | integer; Arco's defaults apply when absent (30 s, 1024 MB, no reserved concurrency) |
+| `via` | `"url"` (default) or `"domain"`: serve the function through the environment's `domain()` instead of its public Function URL (see [Serving through the domain](configuration.md#serving-through-the-domain); `config.http_via_invalid`, `config.http_via_domain_needs_domain`) |
 | `adopt` | boolean |
 
 Each entry is an object, `false` is not accepted and unknown options are `config.layer_invalid`. The merged
 configuration goes through the same validation as `http()` in `arco.php` (`config.http_name_invalid`,
 `config.http_name_too_long`, `config.http_routes_missing`, `config.http_route_invalid`, `config.http_timeout_invalid`,
-`config.http_memory_invalid`, `config.http_max_instances_invalid`) and a layer `http` on a process app fails with
+`config.http_memory_invalid`, `config.http_max_instances_invalid`, and for `via: "domain"` `config.http_via_invalid`,
+`config.http_via_domain_needs_domain`, `config.http_via_domain_too_many_routes`, `config.http_route_taken`,
+`config.http_route_cached`) and a layer `http` on a process app fails with
 `config.http_requires_laravel`. A name `arco.php` declares is a conflict of kind `http`, except with `adopt: true`:
 the entry then waits (`config.layer_adopt_waiting`, kind `http`) until `arco.php` stops declaring the name, and is
 used from then on. An HTTP function holds no data and nothing is imported, so `adopt` only avoids the conflict: the
 deploy that sees the name in the layer instead of `arco.php` updates the same function in place (same name, same
 tags). An entry that leaves the layer is deleted by the next deploy, like one that leaves `arco.php`
 (`deploy.http_removed`). A layer without `arco.php` may carry `http` too. `adopt` is not an option of the resolved
-function: `info --resources --json` lists `{routes, timeout, memory, maxInstances}` with source `cloud`.
+function: `info --resources --json` lists `{routes, timeout, memory, maxInstances, via}` with source `cloud`.
 
 ### Strictness
 
@@ -275,13 +278,13 @@ without it. `adopt` is not an option of the resolved schedule: `info --resources
   function carry the domains: `{domains, dns, certificate}`, with `arco.php` as source if any domain comes from there,
   `cloud` if every domain comes from the layer.
   An HTTP function's Lambda (`<app>-<env>-http-<name>`) carries its entry's `source` and `{routes, timeout, memory,
-  maxInstances}`, like the `http` item of `config`.
+  maxInstances, via}`, like the `http` item of `config`.
   The console function reports the stored value: `console: null` when only the scheduler turns the console on.
 - `variables`: `[{"name", "source"}]`, sorted by name. Never values.
 - `config`: every item the resolved configuration declares, deployed or not, `[{kind, name, source, options}]` with
   `kind` one of `queue`, `storage`, `table`, `cache`, `failedJobsTable`, `console`, `scheduler`, `domain`, `tenantDomains`,
   `vpc`, `schedule`, `http` (`name` is the queue, storage, table, schedule or HTTP function name as configured, the domain, or the kind for the
-  singletons; a domain's options are `{domain, dns, certificate}`, a schedule's `{every, route, timeout}`, an HTTP function's `{routes, timeout, memory, maxInstances}` (listed last), and
+  singletons; a domain's options are `{domain, dns, certificate}`, a schedule's `{every, route, timeout}`, an HTTP function's `{routes, timeout, memory, maxInstances, via}` (listed last), and
   `tenantDomains` (listed after the domains, only when `tenantDomains()` or the layer's `tenantDomainTarget` is
   configured) has `{target}` and the `source` of the target). A queue's
   options have `route`: its route in a process app, `null` in a PHP app. Schedule rules (`events:rule`) are listed as
@@ -300,7 +303,7 @@ without it. `adopt` is not an option of the resolved schedule: `info --resources
   `null` when it could not be counted (`cloudfront:ListDistributionTenants` refused, for example); the stack lookup
   never fails the command. It reads the stack (`cloudformation:DescribeStacks`) and lists the distribution's tenants.
 - `http` (0.28, after `tenantDomains`, before a possible `error`): the same object as in `arco info --json`, name to
-  `{function, url, routes, memory, timeout, maxInstances}` (`{}` without HTTP functions, whether they come from
+  `{function, url, routes, memory, timeout, maxInstances}` plus `via` and `served` (0.29: `served` is the list of URLs through the domain, `[]` for `via` `url`) (`{}` without HTTP functions, whether they come from
   `arco.php` or the layer). `url` is the Function URL of the `live` alias, `null` when the function or its URL does not
   exist or no profile resolves, and an entry carries an `error` code when the URL could not be read
   (`lambda:GetFunctionUrlConfig`, one call per function); that never fails the command. Use `config` items of kind

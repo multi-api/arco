@@ -629,6 +629,7 @@ final class ConfigResolver
                 timeout: self::nullableInt($o['timeout'] ?? null) ?? 30,
                 memory: self::nullableInt($o['memory'] ?? null) ?? 1024,
                 maxInstances: self::nullableInt($o['maxInstances'] ?? null),
+                via: is_string($o['via'] ?? null) ? $o['via'] : 'url',
             );
         }
         return $http;

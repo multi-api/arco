@@ -114,7 +114,7 @@ rules and `adopt` are in [Config layer](config-layer.md).
 | `permissions(array)` | `[]` | Extra IAM statements for the managed execution role (below) |
 | `exclude(array)` / `include(array)` | preset rules | Packaging globs (below) |
 | `domain(string\|array)` | none | Custom domains served through CloudFront (below); lowercase hostnames, no wildcards, at most 10 |
-| `http(name, routes: [...], timeout: ?int, memory: ?int, maxInstances: ?int)` | none | A plain Lambda function with its own public Function URL that serves only the listed routes of the app (see [HTTP functions](#http-functions)); Laravel apps only; `http(name, false)` drops an app-level entry from an environment |
+| `http(name, routes: [...], timeout: ?int, memory: ?int, maxInstances: ?int, via: ?string)` | none | A plain Lambda function with its own public Function URL that serves only the listed routes (`via: 'domain'` serves it only through the environment's `domain()`; needs `domain()`, at most 75 CloudFront path patterns in all: an exact route takes two, a prefix one; routes limited to CloudFront's path characters, no `/*`) of the app (see [HTTP functions](#http-functions)); Laravel apps only; `http(name, false)` drops an app-level entry from an environment |
 | `tenantDomains(string $target)` | none | Declare a routing hostname for customer domains; needs `domain()`; experimental (see [Tenant domain routing](#tenant-domain-routing)) |
 | `dns(string\|false $dns)` | Route 53 in the deploy account | `dns('profile')`: Route 53 in the account of that AWS profile; `dns('cloudflare')`: Cloudflare (see [Cloudflare](#cloudflare)), so a profile named `cloudflare` cannot be used here; `dns(false)`: DNS is elsewhere, Arco prints the records |
 | `deployCommands(array)` | `[]` | Commands run on the console function during every deploy, before traffic moves; an environment's list replaces the app's |
@@ -1289,7 +1289,8 @@ The deploy profile needs the table actions of
 ## HTTP functions
 
 `http()` deploys a second kind of function next to the Web Function: a plain Lambda that runs your Laravel app in web
-mode behind its own public Function URL and answers **only the routes you list**.
+mode behind its own public Function URL (or, with `via: 'domain'`, only through your `domain()`) and answers
+**only the routes you list**.
 
 ```php
 ->http('reports', routes: ['/api/v1/usage', '/hooks/*'], timeout: 30, memory: 1024, maxInstances: 20)
@@ -1314,6 +1315,7 @@ Web Function (and its custom domain, if any).
 | `routes:` | required | Absolute paths the function serves: exact (`/api/v1/usage`) or a prefix ending in `/*` (`/hooks/*`, which matches only below the prefix). Written decoded (`/a b`, not `/a%20b`: a route with `%` is refused, because requests are matched on the decoded path). No query string and no `{param}` syntax: the app's own router still resolves the request, the list only decides what reaches it |
 | `timeout:` | 30 | Seconds (1 to 900) |
 | `memory:` | 1024 | MB (128 to 10240); Lambda gives CPU in proportion |
+| `via:` | `'url'` | `'url'` serves the function from its own public Function URL. `'domain'` serves it through the environment's `domain()` instead, and the Function URL stops being public (see [Serving through the domain](#serving-through-the-domain)) |
 | `maxInstances:` | none | Reserved concurrency of the function (at least 1). It is taken from the account's unreserved Lambda concurrency pool, so it cannot be set higher than what the account has left. Not setting it lifts **any** reserved concurrency the function has, including one set outside Arco (console or API), on every deploy |
 
 The name starts with a lowercase letter and holds lowercase letters, digits and hyphens; `<app>-<env>-http-<name>` must
@@ -1322,22 +1324,94 @@ fit Lambda's 64 characters. Repeated calls for a name accumulate; an environment
 
 ### How requests are served
 
-- **The URL is public** (`AuthType NONE`). Anyone who knows it can call the listed routes: authenticate in the app,
-  with middleware, as you would for the Web Function with `auth('public')`.
+- **The URL is public** (`AuthType NONE`, with `via: 'url'`). Anyone who knows it can call the listed routes:
+  authenticate in the app, with middleware, as you would for the Web Function with `auth('public')`. With
+  `via: 'domain'` the URL is IAM-only and the function is reached through the domain.
 - **Only listed routes reach the app.** Any other path answers `404` from the function itself, with the header
-  `x-arco-http: not-served`, before Laravel boots a request. `/.arco-http-check` is reserved: Arco calls it to verify a
-  deploy.
-- **Laravel apps only**, with `multiapi/arco-laravel` `^0.27`. A process app (`arco.json` or `go.mod`)
+  `x-arco-http: not-served`, before Laravel boots a request. (With `via: 'domain'` the routes decide what CloudFront
+  sends to the function, and the function serves whatever arrives through the domain.) `/.arco-http-check` is reserved:
+  Arco calls it to verify a deploy, and it always answers `404` with that header.
+- **Laravel apps only**, with `multiapi/arco-laravel` `^0.27` (`^0.29` for `via: 'domain'`). A process app (`arco.json` or `go.mod`)
   refuses `http()` with `config.http_requires_laravel`. `arco.json` has no `http` key. A [config layer](config-layer.md)
-  carries them too, `"http": {"<name>": {"routes": [...], "timeout", "memory", "maxInstances", "adopt"}}` under the
+  carries them too, `"http": {"<name>": {"routes": [...], "timeout", "memory", "maxInstances", "via", "adopt"}}` under the
   environment (see [HTTP functions in the layer](config-layer.md#http-functions)).
 - **Payload.** The Function URL has Lambda's 6 MB request and response limit and does not stream (the
   [Responses](#responses) section describes the Web Function, which does). Form and multipart bodies work.
 - **Forwarded headers are Lambda's.** The client IP, host and scheme are what the Function URL reports; any incoming
-  `X-Forwarded-*` or `Forwarded` header from the client is dropped, so `request()->ip()` and `request()->secure()`
-  cannot be spoofed.
+  `X-Forwarded-*`, `Forwarded` or `CloudFront-*` header from the client is dropped, so `request()->ip()` and
+  `request()->secure()` cannot be spoofed. A function with `via: 'domain'` is the exception: see
+  [Serving through the domain](#serving-through-the-domain).
 - **Telemetry:** each request counts as a `web` invocation ([Telemetry](telemetry.md)).
 - **VPC:** with `vpc()` the HTTP functions run in the VPC like the workers do.
+
+### Serving through the domain
+
+```php
+->domain('shop.example.com')
+->http('status', routes: ['/_status', '/p/*'], via: 'domain')
+```
+
+With `via: 'domain'` the function is not reached at its own `*.lambda-url` address but at the environment's custom
+domain: CloudFront routes the listed paths to the function and everything else to the Web Function, so a client sees
+one host. The function's URL turns IAM-only (`AuthType AWS_IAM`): only the environment's CloudFront distribution may
+call it, through an origin access control. `arco deploy` prints each served URL (`deploy.success_http_domain`), and
+`arco info` shows them with the Function URL labelled IAM-only; `--json` has them in `served`.
+
+Use it when the clients should call your own domain (no second hostname to document, allow-list or certificate-pin),
+or when you want CloudFront in front of the function. Keep `via: 'url'` for **webhook receivers**: a provider that posts
+to you does not send the header described below.
+
+- **Needs `domain()`** in the same environment (`config.http_via_domain_needs_domain`). With `tenantDomains()` the tenant
+  distribution gets the same routes, so customer domains serve them too; the served URLs list only the `domain()`
+  domains. Removing `domain()` while a function is `via: 'domain'` is refused; the function is unlinked from
+  CloudFront when it goes back to `via: 'url'` (with or without `domain()`).
+- **Laravel apps only, with `multiapi/arco-laravel` `^0.29`**: the function must trust the host and client IP that
+  CloudFront forwards (below). `arco deploy` refuses an older package.
+- **Route rules.** An exact route `/x` becomes the CloudFront path patterns `/x` and `/x/`; a prefix `/p/*` becomes
+  `/p/?*`, so `/p/` itself stays on the Web Function; `/*` is refused (it would take the whole site). Routes use only
+  CloudFront's path-pattern characters (letters, digits and ``_ - . * $ / ~ " ' @ : + &``), at most 255
+  characters (`config.http_route_invalid` otherwise). Two functions with `via: 'domain'` may not serve overlapping
+  routes (`config.http_route_taken`), and a route may not overlap a path the framework preset caches, such as
+  `/build/*` (`config.http_route_cached`).
+- **At most 75 CloudFront behaviors** per distribution in total, counting the cached paths (`config.http_via_domain_too_many_routes`). 75 is CloudFront's default quota for cache behaviors per distribution, which AWS can raise; Arco checks the default:
+  an exact route takes two, a prefix route one. Prefer prefixes when the quota is tight.
+- **POST and PUT need `x-amz-content-sha256`.** Lambda requires the SHA-256 of the body, in hex, in that header for a
+  request that CloudFront signs for a Function URL. Browsers and webhook providers do not send it, so a body request
+  without it gets a visible `403` (every method is routed to the function on purpose, so the failure is not hidden
+  behind the Web Function). Use GET routes, or call from your own client, which can add the header:
+
+  ```js
+  const body = JSON.stringify({ event: 'ping' });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+  const sha256 = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+  await fetch('https://shop.example.com/api/v1/usage', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-amz-content-sha256': sha256 },
+    body,
+  });
+  ```
+
+  Laravel's CSRF protection also applies to a POST route that lives in `routes/web.php`: exempt it (or serve it from
+  `routes/api.php`), or it answers `419`.
+- **Trusted proxy.** Arco sets `ARCO_HTTP_BEHIND_CLOUDFRONT=1` on the function. It then takes the host from
+  `X-Forwarded-Host` (set by Arco's viewer function on the distribution) and the client IP from `CloudFront-Viewer-Address`
+  (the distribution forwards it through the managed `AllViewerExceptHostHeader` origin request policy); other forwarded
+  headers are still dropped. A function with `via: 'url'` ignores these headers and drops any `CloudFront-*` header a caller sends.
+  The trust boundary is IAM: an AWS principal in your account allowed `lambda:InvokeFunctionUrl` on the function can call
+  its Function URL directly with a signed request, set those headers and reach any route of the app. Grant that
+  permission only to roles you trust as much as CloudFront (the deploy profile needs it for its check).
+- **Sessions must live in a shared store** (`database`, `redis` or `dynamodb`, not `file` or `array`) when the Web
+  Function and the HTTP function both use them: they are different Lambda instances with different disks.
+- **Switching** a function between `'url'` and `'domain'` is a deploy. The Web Function keeps serving the paths until
+  CloudFront moves them. Switching to `'domain'` makes the Function URL IAM-only first (direct callers of the old public
+  URL get `403` from then on), then the stack routes the paths to it. The function's Lambda permissions for CloudFront are `ArcoHttpCloudFrontUrl-<distributionId>`
+  and `ArcoHttpCloudFrontInvoke-<distributionId>` (principal `cloudfront.amazonaws.com`, `AWS:SourceArn` the
+  distribution, on the `live` alias); the public permission is removed only after a SigV4-signed check of the URL
+  passes, and if that check fails CloudFront stays as it was. Switching back to `'url'` makes the URL public first, then the stack
+  drops the routes, then the CloudFront statements go. For the few minutes a stack update takes, CloudFront still routes
+  the paths to the function, which by then sees its own Function URL host (so `url()` links point at the
+  `*.lambda-url` address, not your domain). A function removed from the configuration is deleted after the
+  stack stops routing to it.
 
 ### A warm function keeps Laravel booted
 
@@ -1367,9 +1441,14 @@ stays deployed and the other HTTP functions go on). A clean-up that cannot finis
 the failed version. An entry removed from `arco.php` or from the config layer is deleted on the next deploy (`deploy.http_removed`), and
 `arco remove` deletes all of the environment's HTTP functions. They appear in `arco info --resources` (as deleted
 after a remove). `arco deploy --json` and `arco remove --json` always carry `"http"` in the result (`{}` when there
-is none): name to `{function, url}`, only for functions that passed this deploy's check. `arco info --json` has
-`http`: name to `{function, url, routes, memory, timeout, maxInstances}`, plus an `error` code when the URL could not
-be read; `arco info --resources --json` carries the same `http`.
+is none): name to `{function, url, via}`, only for functions that passed this deploy's check. `arco info --json` has
+`http`: name to `{function, url, routes, memory, timeout, maxInstances, via, served}` (`served` lists the full URLs
+through the domain, `[]` for `via: 'url'`), plus an `error` code when the URL could not
+be read; `arco info --resources --json` carries the same `http`. For a function with `via: 'domain'` the deploy checks
+the new version as above, signs a request to the URL with SigV4, and only then links CloudFront
+(`deploy.http_linked`; `deploy.http_unlinked` when it goes back to `'url'` or `domain()` is removed). If the CloudFront
+statements cannot be updated the deploy warns (`deploy.http_link_failed`) and if the Function URL cannot be read it
+leaves the function off the domain for this deploy (`deploy.http_url_unreadable`).
 
 The HTTP functions run the console package, so the package must stay under Lambda's 250 MB limit for classic functions
 (`deploy.http_package_too_large` otherwise).
@@ -1382,6 +1461,9 @@ URL actions (`lambda:CreateFunctionUrlConfig`, `lambda:GetFunctionUrlConfig`, `l
 `lambda:DeleteFunctionUrlConfig`), `lambda:AddPermission`, `lambda:GetPolicy` and `lambda:RemovePermission` (the public
 permission of the URL), `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` (every deploy reads the
 reserved concurrency, to lift a limit that left `arco.php`) and, with `maxInstances:`, `lambda:PutFunctionConcurrency`. The pre-check needs `lambda:InvokeFunction` on `*-http-*` functions.
+With `via: 'domain'` the deploy also calls the IAM-only Function URL signed with the profile's credentials, which needs
+`lambda:InvokeFunctionUrl` on `*-http-*`, and `lambda:UpdateFunctionUrlConfig` must be allowed with `AuthType AWS_IAM`
+(a guarded profile whose `lambda:FunctionUrlAuthType` condition allows only `NONE` must allow `AWS_IAM` too).
 If the concurrency cannot be set or lifted, the deploy warns (`deploy.http_concurrency_failed`) and the function stays
 live. Without `lambda:GetFunctionUrlConfig`, `arco info` shows the URL as
 unknown (`info.http_denied`).

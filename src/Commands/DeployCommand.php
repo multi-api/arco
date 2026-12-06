@@ -17,6 +17,7 @@ use Multiapi\Arco\Commands\Concerns\UsesCloudflare;
 use Multiapi\Arco\Config\AppConfig;
 use Multiapi\Arco\Config\ArcoFileEditor;
 use Multiapi\Arco\Config\ConfigLayer;
+use Multiapi\Arco\Config\HttpConfig;
 use Multiapi\Arco\Config\PermissionsBoundary;
 use Multiapi\Arco\Console\CommandResult;
 use Multiapi\Arco\Console\Console;
@@ -263,7 +264,7 @@ final class DeployCommand extends ArcoCommand
                 ]);
                 $io->error($failed);
                 $stream?->result('failed', $config->app, $config->environment, $outcome->result->revisionId, $outcome->result->url(),
-                    $outcome->result->domains, $outcome->rolledBack, $v->initDurationMs, 'deploy.verify_failed', $failed, http: $outcome->result->http);
+                    $outcome->result->domains, $outcome->rolledBack, $v->initDurationMs, 'deploy.verify_failed', $failed, http: self::httpWithVia($config, $outcome->result->http));
                 if ($v->reason !== null) {
                     $io->writeln($this->t($v->reason, $v->reasonParams));
                 }
@@ -292,11 +293,20 @@ final class DeployCommand extends ArcoCommand
                 $success .= "\n" . $this->t('deploy.success_domains', ['urls' => implode("\n", array_map(fn (string $d) => "https://$d", $outcome->result->domains))]);
             }
             $io->success($success);
+            $httpJson = self::httpWithVia($config, $outcome->result->http);
             foreach ($outcome->result->http as $name => $http) {
+                $entry = self::httpEntry($config, $name);
+                if ($entry?->viaDomain() === true) {
+                    // Its Function URL is IAM-only: print where it is served instead.
+                    foreach ($entry->servedUrls($config->domains) as $url) {
+                        $io->writeln($this->t('deploy.success_http_domain', ['name' => $name, 'url' => $url]));
+                    }
+                    continue;
+                }
                 $io->writeln($this->t('deploy.success_http', ['name' => $name, 'url' => $http['url']]));
             }
             $stream?->result('deployed', $config->app, $config->environment, $outcome->result->revisionId, $outcome->result->url(),
-                $outcome->result->domains, false, $outcome->verification->initDurationMs, coldStartDeferred: $outcome->coldStartLookup?->toArray(), http: $outcome->result->http);
+                $outcome->result->domains, false, $outcome->verification->initDurationMs, coldStartDeferred: $outcome->coldStartLookup?->toArray(), http: $httpJson);
             $this->telemetryNotice($config, $output);
 
             // Behind an endpoint override the account is the emulator's (Floci: 000000000000), not one to lock;
@@ -361,6 +371,32 @@ final class DeployCommand extends ArcoCommand
             }
             return $message === null ? throw $e : self::FAILURE;
         }
+    }
+
+    private static function httpEntry(AppConfig $config, string $name): ?HttpConfig
+    {
+        foreach ($config->http as $http) {
+            if ($http->name === $name) {
+                return $http;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The result's http entries with `via` added (additive, 0.29).
+     *
+     * @param array<string, array{function: string, url: string}> $http
+     * @return array<string, array{function: string, url: string, via: string}>
+     */
+    private static function httpWithVia(AppConfig $config, array $http): array
+    {
+        $withVia = [];
+        foreach ($http as $name => $entry) {
+            $configured = self::httpEntry($config, $name);
+            $withVia[$name] = $entry + ['via' => $configured === null ? 'url' : $configured->via];
+        }
+        return $withVia;
     }
 
     /**

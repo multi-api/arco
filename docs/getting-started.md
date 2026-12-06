@@ -144,7 +144,7 @@ does not list under `packages` (`packages-dev` is not deployed), prints one line
 
 ```
 Install the Composer packages these features need before deploying:
-  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.28
+  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.29
 ```
 
 Versions are not compared here; `arco deploy` checks them in the built package. Without a `composer.lock`
@@ -932,9 +932,15 @@ Only when `arco.php` or the config layer has `http()` (see [HTTP functions](conf
   `lambda:ListVersionsByFunction`, `lambda:DeleteFunction`
 - the Function URL on the `live` alias: `lambda:CreateFunctionUrlConfig`, `lambda:GetFunctionUrlConfig`,
   `lambda:UpdateFunctionUrlConfig`, `lambda:DeleteFunctionUrlConfig`
-- the public permission of that URL: `lambda:AddPermission`, `lambda:GetPolicy`, `lambda:RemovePermission`
+- the public permission of that URL: `lambda:AddPermission`, `lambda:GetPolicy`, `lambda:RemovePermission` (with `via: 'domain'`
+  the same actions manage the `ArcoHttpCloudFrontUrl-*` and `ArcoHttpCloudFrontInvoke-*` statements of the distribution)
 - `lambda:InvokeFunction`, to run the check event against a new version before the alias moves to it (on the
   version, `...:*-http-*:*`)
+- `lambda:InvokeFunctionUrl` on `*-http-*`, only with `via: 'domain'`: the deploy calls the IAM-only URL signed with the
+  profile's credentials before CloudFront is pointed at it. `lambda:UpdateFunctionUrlConfig` then sets `AuthType AWS_IAM`:
+  a guarded profile whose `lambda:FunctionUrlAuthType` condition allows `NONE` only must allow `AWS_IAM` too
+- CloudFront: the `domain()` actions listed under [custom domains](#permissions-for-custom-domains) already cover the
+  origin access control and the distribution's new behaviors (there is no extra CloudFront action)
 - the reserved concurrency: `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` on every deploy
   (to lift a limit removed from `arco.php`), and `lambda:PutFunctionConcurrency` with `maxInstances:`
 - `tag:GetResources`, to find the HTTP functions of entries removed from `arco.php` or the config layer (without it the deploy and

@@ -38,7 +38,7 @@ final readonly class ConfigLayer
     ];
     private const SCHEDULE = ['every' => 'string', 'route' => 'string', 'timeout' => 'int', 'adopt' => 'bool'];
     /** Layer only: http() is a PHP-app feature, so arco.json keeps `unknown key` for it. */
-    private const HTTP = ['routes' => 'strings', 'timeout' => 'int', 'memory' => 'int', 'maxInstances' => 'int', 'adopt' => 'bool'];
+    private const HTTP = ['routes' => 'strings', 'timeout' => 'int', 'memory' => 'int', 'maxInstances' => 'int', 'via' => 'string', 'adopt' => 'bool'];
     private const STORAGE = [
         'public' => 'strings', 'expire' => 'intmap', 'cors' => 'strings', 'existing' => 'string',
         'default' => 'bool', 'adopt' => 'bool',

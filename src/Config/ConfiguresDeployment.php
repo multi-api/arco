@@ -203,6 +203,7 @@ trait ConfiguresDeployment
      *
      * @param list<string>|null $routes exact paths (`/api/usage`) or prefixes (`/hooks/*`, below the prefix only)
      * @param int|null $maxInstances reserved concurrency of the function (at least 1); unset: none
+     * @param string|null $via `url` (default): the public Function URL; `domain`: reached only through the environment's domain() (CloudFront), the URL itself is private
      */
     public function http(
         string $name,
@@ -211,13 +212,14 @@ trait ConfiguresDeployment
         ?int $timeout = null,
         ?int $memory = null,
         ?int $maxInstances = null,
+        ?string $via = null,
     ): static {
         if ($remove === false) {
             $this->http[$name] = false;
             return $this;
         }
         $options = array_filter(
-            ['routes' => $routes, 'timeout' => $timeout, 'memory' => $memory, 'maxInstances' => $maxInstances],
+            ['routes' => $routes, 'timeout' => $timeout, 'memory' => $memory, 'maxInstances' => $maxInstances, 'via' => $via],
             fn (mixed $value): bool => $value !== null,
         );
         $current = $this->http[$name] ?? [];

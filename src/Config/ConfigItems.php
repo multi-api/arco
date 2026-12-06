@@ -234,7 +234,7 @@ final class ConfigItems
     /** @return array<string, mixed> */
     private static function httpOptions(HttpConfig $http): array
     {
-        return ['routes' => $http->routes, 'timeout' => $http->timeout, 'memory' => $http->memory, 'maxInstances' => $http->maxInstances];
+        return ['routes' => $http->routes, 'timeout' => $http->timeout, 'memory' => $http->memory, 'maxInstances' => $http->maxInstances, 'via' => $http->via];
     }
 
     /** @return array{source: ?string, options: ?array<string, mixed>}|null */

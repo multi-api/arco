@@ -10,6 +10,7 @@ use Multiapi\Arco\Aws\AwsClients;
 use Aws\Exception\AwsException;
 use Multiapi\Arco\Config\AppConfig;
 use Multiapi\Arco\Config\HttpConfig;
+use Multiapi\Arco\Config\Partition;
 use Multiapi\Arco\Config\QueueConfig;
 use Multiapi\Arco\Config\GenericTableConfig;
 use Multiapi\Arco\Config\StorageConfig;
@@ -19,6 +20,8 @@ use Multiapi\Arco\Deploy\Domains\CloudFrontAccess;
 use Multiapi\Arco\Deploy\Domains\CustomDomains;
 use Multiapi\Arco\Deploy\Domains\DnsProvider;
 use Multiapi\Arco\Deploy\Domains\DomainStack;
+use Multiapi\Arco\Deploy\Domains\StackOrigin;
+use Multiapi\Arco\Deploy\Domains\StackRoute;
 use Multiapi\Arco\Deploy\Domains\Stacks;
 use Multiapi\Arco\Deploy\Domains\TenantDomains;
 use Multiapi\Arco\Deploy\Domains\TenantDomainStack;
@@ -70,6 +73,20 @@ final class AwsDeployer implements Deployer
 
     /** @var array<string, true> names whose ownership this deployer already checked (checkOwnership()) */
     private array $verified = [];
+
+    /**
+     * @var array<string, array{url: string, auth: string}>|null per HTTP function name of the config (not yet
+     *      changed by this deploy), the live Function URL and its auth type; read by syncHttp() before it changes
+     *      anything, and only for an environment with domain(); a function whose URL could not be read is absent
+     *      (unknown, never routed); null until read. Cleared when a deploy ends (attachDomains()) or starts (syncHttp()).
+     */
+    private ?array $httpBefore = null;
+
+    /** @var list<string> http() names that went from via: 'domain' back to 'url' and passed their check: their CloudFront statements go once the stack stopped routing to them */
+    private array $httpUnlink = [];
+
+    /** @var list<string> HTTP functions of entries that left arco.php, deleted after the domain stack (it may route to them) */
+    private array $httpStale = [];
 
     /** @var array<string, ?string> per web function, the connector version its live revision pins (read by checkOwnership()) */
     private array $liveConnectors = [];
@@ -1160,6 +1177,10 @@ final class AwsDeployer implements Deployer
     {
         $functions = $this->httpFunctions();
         $live = [];
+        $this->clearHttpState();
+        // Read before anything changes: which functions were behind the domain, and which distributions exist.
+        $this->httpBefore($config, $onStep);
+        $arns = $config->httpViaDomain() === [] ? [] : $this->distributionArns($config);
         foreach ($config->http as $http) {
             $versions = $httpVersions[$http->name] ?? null;
             if ($versions === null) {
@@ -1167,7 +1188,8 @@ final class AwsDeployer implements Deployer
             }
             $function = $config->httpFunctionName($http->name);
             try {
-                $url = $functions->activate($config, $http, $versions['version'], $versions['previous'], $onStep);
+                // A function going back to via: 'url' is made public here (NONE, public statements) before its check.
+                $url = $functions->activate($config, $http, $versions['version'], $versions['previous'], $onStep, $http->viaDomain() ? $arns : []);
             } catch (\Throwable $e) {
                 // activate() already reported deploy.http_failed; its clean-up failed too, and the others still get their turn.
                 $onStep('deploy.http_cleanup_failed', ['name' => $http->name, 'function' => $function, 'error' => self::errorText($e)]);
@@ -1175,6 +1197,15 @@ final class AwsDeployer implements Deployer
             }
             if ($url !== null) {
                 $live[$http->name] = ['function' => $function, 'url' => $url];
+                if (! $http->viaDomain() && $functions->wasViaDomain($function)) {
+                    // Back on via: 'url' and public again: its CloudFront statements go once the stack stopped routing
+                    // to it; without domain() there is no stack, so at once.
+                    if ($config->domains === []) {
+                        $this->unlinkHttp($config, $http->name, $onStep);
+                    } else {
+                        $this->httpUnlink[] = $http->name;
+                    }
+                }
             }
         }
 
@@ -1189,7 +1220,55 @@ final class AwsDeployer implements Deployer
             }
             return $live;
         }
-        foreach ($stale as $name) {
+        if ($config->domains !== []) {
+            // The domain stack may still route to one whose URL is AWS_IAM (it was via: 'domain'; one that cannot be
+            // read counts as one): those go after attachDomains(). A public one is deleted now, as without domain().
+            $now = [];
+            foreach ($stale as $name) {
+                try {
+                    $current = $functions->urlAuth($config->httpFunctionName($name));
+                } catch (\Throwable) {
+                    $this->httpStale[] = $name;
+                    continue;
+                }
+                if ($current !== null && $current['auth'] === 'AWS_IAM') {
+                    $this->httpStale[] = $name;
+                } else {
+                    $now[] = $name;
+                }
+            }
+            $stale = $now;
+        }
+        $this->removeStaleHttp($config, $stale, $onStep);
+        return $live;
+    }
+
+    private function clearHttpState(): void
+    {
+        $this->httpBefore = null;
+        $this->httpUnlink = [];
+        $this->httpStale = [];
+    }
+
+    /** @param callable(string, array<string, string|int>): void $step */
+    private function unlinkHttp(AppConfig $config, string $name, callable $step): void
+    {
+        try {
+            $this->httpFunctions()->unlinkCloudFront($config, $name);
+            $step('deploy.http_unlinked', ['name' => $name, 'function' => $config->httpFunctionName($name)]);
+        } catch (\Throwable $e) {
+            $step('deploy.http_link_failed', ['name' => $name, 'function' => $config->httpFunctionName($name), 'error' => self::errorText($e)]);
+        }
+    }
+
+    /**
+     * @param list<string> $names
+     * @param Closure(string, array<string, string|int>): void $onStep
+     */
+    private function removeStaleHttp(AppConfig $config, array $names, Closure $onStep): void
+    {
+        $functions = $this->httpFunctions();
+        foreach ($names as $name) {
             $function = $config->httpFunctionName($name);
             try {
                 $functions->remove($config, $name);
@@ -1198,7 +1277,100 @@ final class AwsDeployer implements Deployer
                 $onStep('deploy.http_remove_failed', ['name' => $name, 'function' => $function, 'error' => self::errorText($e)]);
             }
         }
-        return $live;
+    }
+
+    /**
+     * The live Function URL and auth type of each HTTP function of the config, by function name. Read once, before
+     * the deploy changes any of them; only with domain() (an environment without one has nothing behind CloudFront).
+     * A function whose URL cannot be read is reported (a warning) and left out: it is never routed through the domain.
+     *
+     * @param callable(string, array<string, string|int>): void $step
+     * @return array<string, array{url: string, auth: string}>
+     */
+    private function httpBefore(AppConfig $config, callable $step): array
+    {
+        if ($this->httpBefore !== null) {
+            return $this->httpBefore;
+        }
+        $before = [];
+        if ($config->domains !== []) {
+            $functions = $this->httpFunctions();
+            foreach ($config->http as $http) {
+                $name = $config->httpFunctionName($http->name);
+                try {
+                    $current = $functions->urlAuth($name);
+                } catch (\Throwable $e) {
+                    $step('deploy.http_url_unreadable', ['name' => $http->name, 'function' => $name, 'error' => self::errorText($e)]);
+                    continue;
+                }
+                if ($current !== null) {
+                    $before[$name] = $current;
+                }
+            }
+        }
+        return $this->httpBefore = $before;
+    }
+
+    /**
+     * The ARNs of the distributions of this environment's stacks (domain(), and tenantDomains() with its own), read
+     * from their DistributionId outputs; none for a stack that does not exist yet (CustomDomains::deploy() links
+     * the function once the stack is complete).
+     *
+     * @return list<string>
+     */
+    private function distributionArns(AppConfig $config): array
+    {
+        $stacks = new Stacks($this->aws->cloudFormation(), $this->sleeper);
+        $names = $config->domains === [] ? [] : [DomainStack::stackName($config)];
+        if ($config->tenantDomainTarget !== null) {
+            $names[] = TenantDomainStack::stackName($config);
+        }
+        $arns = [];
+        foreach ($names as $name) {
+            $stack = $stacks->describe($name);
+            if ($stack === null || ! self::ownsStack($stack, $config) || in_array($stack['status'], Stacks::EMPTY, true)) {
+                continue;
+            }
+            $id = $stack['outputs']['DistributionId'] ?? '';
+            if ($id !== '') {
+                $arns[] = $this->distributionArn($config, $id);
+            }
+        }
+        return $arns;
+    }
+
+    private function distributionArn(AppConfig $config, string $distributionId): string
+    {
+        return 'arn:' . Partition::of($config->region ?? '') . ':cloudfront::' . ($config->account ?? $this->aws->accountId()) . ':distribution/' . $distributionId;
+    }
+
+    /**
+     * The origins and behaviors the stacks keep: the via: 'domain' functions that passed this deploy's check, and any
+     * function of the config whose URL was AWS_IAM before the deploy and that is not live as public in this deploy (a
+     * via: 'domain' function that failed its check, or one switched back to 'url' that failed it): their IAM URL still
+     * works and their routes stay. A function without a working URL is never routed to.
+     *
+     * @param callable(string, array<string, string|int>): void $step
+     * @return array{list<StackOrigin>, list<StackRoute>, list<HttpConfig>} origins, routes, and the functions they belong to
+     */
+    private function httpStack(AppConfig $config, DeployResult $result, callable $step): array
+    {
+        $before = $this->httpBefore($config, $step);
+        $urls = [];
+        $included = [];
+        foreach ($config->http as $http) {
+            $function = $config->httpFunctionName($http->name);
+            $live = $result->http[$http->name]['url'] ?? null;
+            $kept = ($before[$function]['auth'] ?? null) === 'AWS_IAM' ? $before[$function]['url'] : null;
+            $url = $http->viaDomain() ? ($live ?? $kept) : ($live === null ? $kept : null);
+            $host = $url === null ? null : parse_url($url, PHP_URL_HOST);
+            if (is_string($host) && $host !== '') {
+                $urls[$http->name] = $host;
+                $included[] = $http;
+            }
+        }
+        [$origins, $routes] = DomainStack::httpOrigins($config, $urls, $included);
+        return [$origins, $routes, $included];
     }
 
     private static function errorText(\Throwable $e): string
@@ -1214,13 +1386,81 @@ final class AwsDeployer implements Deployer
             return $result;
         }
         $step = $onStep ?? static function (string $key, array $params = []): void {};
+        // The functions behind the domain are linked to each distribution the moment it exists (a new environment
+        // has none when they are activated), before DNS points at it.
+        try {
+            [$origins, $routes, $included] = $this->httpStack($config, $result, $step);
+            $link = $included === [] ? null : function (string $distributionId) use ($config, $included, $step): void {
+                foreach ($included as $http) {
+                    // A function that cannot be linked is a warning (the stack is built, the Web Function must still be protected).
+                    try {
+                        if ($this->httpFunctions()->linkCloudFront($config, $http, [$this->distributionArn($config, $distributionId)])) {
+                            $step('deploy.http_linked', ['name' => $http->name, 'function' => $config->httpFunctionName($http->name)]);
+                        }
+                    } catch (\Throwable $e) {
+                        $step('deploy.http_link_failed', ['name' => $http->name, 'function' => $config->httpFunctionName($http->name), 'error' => self::errorText($e)]);
+                    }
+                }
+            };
+            $result = $this->attachStacks($config, $result, $cachedPaths, $step, $healthPath, $origins, $routes, $link);
+            // Only now, with the stacks routing to the functions that work and no longer to the ones that left:
+            $this->finishHttp($config, $included, $step);
+            return $result;
+        } finally {
+            // Whatever happened, the next deploy starts from what it reads itself.
+            $this->clearHttpState();
+        }
+    }
+
+    /**
+     * What follows the stack update(s): the CloudFront statements match the distributions that exist; a function back
+     * on via: 'url' loses them (the URL is public again, so nothing routed through CloudFront breaks); the functions
+     * of entries that left arco.php are deleted. A failure is a warning: the stacks are already as configured.
+     *
+     * @param list<HttpConfig> $included the via: 'domain' functions the stacks route to
+     * @param callable(string, array<string, string|int>): void $step
+     */
+    private function finishHttp(AppConfig $config, array $included, callable $step): void
+    {
+        $functions = $this->httpFunctions();
+        if ($included !== []) {
+            $arns = $this->distributionArns($config);
+            foreach ($included as $http) {
+                try {
+                    if ($functions->reconcileCloudFront($config, $http, $arns)) {
+                        $step('deploy.http_linked', ['name' => $http->name, 'function' => $config->httpFunctionName($http->name)]);
+                    }
+                } catch (\Throwable $e) {
+                    $step('deploy.http_link_failed', ['name' => $http->name, 'function' => $config->httpFunctionName($http->name), 'error' => self::errorText($e)]);
+                }
+            }
+        }
+        foreach ($this->httpUnlink as $name) {
+            $this->unlinkHttp($config, $name, $step);
+        }
+        $this->httpUnlink = [];
+        $stale = $this->httpStale;
+        $this->httpStale = [];
+        $this->removeStaleHttp($config, $stale, Closure::fromCallable($step));
+    }
+
+    /**
+     * @param list<string> $cachedPaths
+     * @param list<StackOrigin> $origins
+     * @param list<StackRoute> $routes
+     * @param (Closure(string): void)|null $link runs with a distribution id once its stack is complete, before DNS
+     * @param callable(string, array<string, string|int>): void $step
+     */
+    private function attachStacks(AppConfig $config, DeployResult $result, array $cachedPaths, callable $step, string $healthPath, array $origins, array $routes, ?Closure $link): DeployResult
+    {
         $tenants = $config->tenantDomainTarget === null ? null : $this->tenantDomains($config);
         if (! RevisionFactory::protectsEndpoint($config)) {
             // An emulator endpoint (AWS_ENDPOINT_URL): no origin access control, no policy, the configured auth.
             $step('deploy.endpoint_unprotected_emulator', ['function' => $config->functionName()]);
-            $result = $result->withDomains($this->customDomains($config)->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step));
+            $result = $result->withDomains($this->customDomains($config)->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step,
+                $link === null ? null : static fn (string $distributionId, string $distributionDomain) => $link($distributionId), $origins, $routes));
             if ($tenants !== null) {
-                $infra = $tenants->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step, null, false);
+                $infra = $tenants->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step, $link, false, $origins, $routes);
                 // Last: no tenant can be added before the routing target is verified.
                 $this->tenantMediator()->deploy($config, $infra, self::tags($config), $step);
             }
@@ -1228,12 +1468,22 @@ final class AwsDeployer implements Deployer
         }
         $access = $this->cloudFrontAccess(new WebFunctions($this->aws->lambdaWeb(), $this->sleeper));
         $domains = $this->customDomains($config)->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step,
-            fn (string $distributionId, string $distributionDomain) => $access->protect($config, $distributionId, $distributionDomain, $healthPath, $step));
+            function (string $distributionId, string $distributionDomain) use ($config, $access, $healthPath, $step, $link): void {
+                $access->protect($config, $distributionId, $distributionDomain, $healthPath, $step);
+                if ($link !== null) {
+                    $link($distributionId);
+                }
+            }, $origins, $routes);
         // After domain(): the endpoint is IamAuth by now, so the tenant distribution only gains its own statement.
         // The tenant path itself is not checked here (a multi-tenant distribution serves nothing without a tenant).
         if ($tenants !== null) {
             $infra = $tenants->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step,
-                fn (string $distributionId) => $access->protectTenant($config, $distributionId, null, $healthPath, $step));
+                function (string $distributionId) use ($config, $access, $healthPath, $step, $link): void {
+                    $access->protectTenant($config, $distributionId, null, $healthPath, $step);
+                    if ($link !== null) {
+                        $link($distributionId);
+                    }
+                }, true, $origins, $routes);
             // Last: no tenant can be added before the routing target is verified.
             $this->tenantMediator()->deploy($config, $infra, self::tags($config), $step);
         }
@@ -2443,9 +2693,11 @@ final class AwsDeployer implements Deployer
         return new WorkerFunctions($this->aws->lambda(), $this->sleeper, new Queues($this->aws->sqs(), $this->aws->lambda()), $this->aws->taggingApi());
     }
 
+    private ?HttpFunctions $httpFunctionsMemo = null;
+
     private function httpFunctions(): HttpFunctions
     {
-        return new HttpFunctions($this->aws->lambda(), $this->sleeper, $this->aws->taggingApi(), $this->http ?? new Client());
+        return $this->httpFunctionsMemo ??= new HttpFunctions($this->aws->lambda(), $this->sleeper, $this->aws->taggingApi(), $this->http ?? new Client(), EndpointSigner::for($this->aws));
     }
 
     private function processSchedules(): ProcessSchedules

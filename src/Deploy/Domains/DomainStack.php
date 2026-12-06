@@ -4,10 +4,14 @@ namespace Multiapi\Arco\Deploy\Domains;
 
 use Multiapi\Arco\Arco;
 use Multiapi\Arco\Config\AppConfig;
+use Multiapi\Arco\Config\HttpConfig;
+use Multiapi\Arco\Config\HttpRoutes;
 
 /** The CloudFormation template that puts an environment's endpoint behind CloudFront. */
 final class DomainStack
 {
+    /** CloudFront's default quota of cache behaviors per distribution. */
+    public const MAX_BEHAVIORS = 75;
     public const CACHING_DISABLED = '4135ea2d-6df8-44a3-9df3-4b5a84be39ad';
     public const CACHING_OPTIMIZED = '658327ea-f89d-4fab-a63d-7e88639e58f6';
     public const ALL_VIEWER_EXCEPT_HOST_HEADER = 'b689b0a8-53d0-40ab-baf2-68738e2966ac';
@@ -43,11 +47,15 @@ final class DomainStack
     /**
      * @param list<string> $cachedPaths path patterns CloudFront may cache (CachesPaths)
      * @param bool $originAccess sign origin requests (RevisionFactory::protectsEndpoint()); false only behind an emulator
+     * @param list<StackOrigin> $extraOrigins origins after the Web Function's own (httpOrigins())
+     * @param list<StackRoute> $extraRoutes behaviors placed before the cached paths and the default
      * @return array<string, mixed>
      */
-    public static function template(AppConfig $config, string $endpointDomain, string $certificateArn, array $cachedPaths, bool $originAccess = true): array
+    public static function template(AppConfig $config, string $endpointDomain, string $certificateArn, array $cachedPaths, bool $originAccess = true, array $extraOrigins = [], array $extraRoutes = []): array
     {
         $function = ['EventType' => 'viewer-request', 'FunctionARN' => ['Fn::GetAtt' => ['ForwardHost', 'FunctionARN']]];
+        $default = new StackOrigin(self::ORIGIN_ID, $endpointDomain, StackOrigin::LAMBDA_WEB, min($config->timeout + 2, 60));
+        $origins = [$default, ...$extraOrigins];
         $distribution = [
             'Enabled' => true,
             'Comment' => "Arco {$config->app}/{$config->environment}",
@@ -60,17 +68,7 @@ final class DomainStack
             'HttpVersion' => 'http2and3',
             'IPV6Enabled' => true,
             'PriceClass' => 'PriceClass_All',
-            'Origins' => [[
-                'Id' => self::ORIGIN_ID,
-                'DomainName' => $endpointDomain,
-                'CustomOriginConfig' => [
-                    'OriginProtocolPolicy' => 'https-only',
-                    'HTTPSPort' => 443,
-                    'OriginSSLProtocols' => ['TLSv1.2'],
-                    'OriginReadTimeout' => min($config->timeout + 2, 60),
-                    'OriginKeepaliveTimeout' => 5,
-                ],
-            ]],
+            'Origins' => self::renderOrigins($origins, false, $originAccess),
             'DefaultCacheBehavior' => [
                 'TargetOriginId' => self::ORIGIN_ID,
                 'ViewerProtocolPolicy' => 'redirect-to-https',
@@ -82,8 +80,9 @@ final class DomainStack
                 'FunctionAssociations' => [$function],
             ],
         ];
-        if ($cachedPaths !== []) {
-            $distribution['CacheBehaviors'] = array_map(fn (string $path) => [
+        $behaviors = self::renderRoutes($extraRoutes, $origins, self::CACHING_OPTIMIZED);
+        foreach ($cachedPaths as $path) {
+            $behaviors[] = [
                 'PathPattern' => $path,
                 'TargetOriginId' => self::ORIGIN_ID,
                 'ViewerProtocolPolicy' => 'redirect-to-https',
@@ -92,7 +91,10 @@ final class DomainStack
                 'CachePolicyId' => self::CACHING_OPTIMIZED,
                 'Compress' => true,
                 'FunctionAssociations' => [$function],
-            ], $cachedPaths);
+            ];
+        }
+        if ($behaviors !== []) {
+            $distribution['CacheBehaviors'] = $behaviors;
         }
 
         $forwardHost = [
@@ -110,8 +112,8 @@ final class DomainStack
         $resources = ['ForwardHost' => $forwardHost];
         if ($originAccess) {
             // Signs every origin request: with domain() the endpoint is IamAuth and only this distribution may invoke it.
-            $distribution['Origins'][0]['OriginAccessControlId'] = ['Fn::GetAtt' => ['OriginAccess', 'Id']];
             $resources['OriginAccess'] = self::originAccess($config);
+            $resources += self::extraAccessControls($origins, fn (string $suffix) => self::accountName($config, $suffix), "{$config->app}/{$config->environment}", 'Arco: signs requests to');
         }
         $resources['Distribution'] = ['Type' => 'AWS::CloudFront::Distribution', 'Properties' => ['DistributionConfig' => $distribution]];
 
@@ -126,6 +128,147 @@ final class DomainStack
                 'Aliases' => ['Value' => implode(',', $config->domains)],
             ],
         ];
+    }
+
+    /**
+     * The origins and routes of the HTTP functions served through the domain (`via: 'domain'`): one origin
+     * `http-<name>` per function (its Function URL host), and a behavior per path pattern of its routes.
+     *
+     * @param array<string, string> $urls function name => Function URL host; a via-domain function without an entry gets no origin
+     * @param list<HttpConfig>|null $functions the functions to route (those with an entry in $urls); null: the config's via-domain ones
+     * @return array{list<StackOrigin>, list<StackRoute>}
+     */
+    public static function httpOrigins(AppConfig $config, array $urls, ?array $functions = null): array
+    {
+        $origins = [];
+        $routes = [];
+        foreach ($functions ?? $config->httpViaDomain() as $http) {
+            $host = $urls[$http->name] ?? null;
+            if ($host === null) {
+                // No working URL (a function that failed its check, or does not exist): never routed to.
+                continue;
+            }
+            $id = 'http-' . $http->name;
+            $origins[] = new StackOrigin($id, $host, StackOrigin::LAMBDA_URL, min($http->timeout + 2, 60));
+            foreach (HttpRoutes::pathPatterns($http->routes) as $pattern) {
+                $routes[] = new StackRoute($pattern, $id, true, false);
+            }
+        }
+        return [$origins, $routes];
+    }
+
+    /**
+     * @param list<StackOrigin> $origins
+     * @param bool $accessFirst the access control id comes before CustomOriginConfig (TenantDomainStack's key order)
+     * @return list<array<string, mixed>>
+     */
+    public static function renderOrigins(array $origins, bool $accessFirst, bool $originAccess): array
+    {
+        $rendered = [];
+        foreach ($origins as $origin) {
+            $item = ['Id' => $origin->id, 'DomainName' => $origin->domain];
+            $access = $originAccess && $origin->access !== StackOrigin::NONE
+                ? ['OriginAccessControlId' => ['Fn::GetAtt' => [self::accessResource($origin->access), 'Id']]]
+                : [];
+            if ($accessFirst) {
+                $item += $access;
+            }
+            if ($origin->access === StackOrigin::S3) {
+                $item['S3OriginConfig'] = ['OriginAccessIdentity' => ''];
+            } else {
+                $item['CustomOriginConfig'] = [
+                    'OriginProtocolPolicy' => 'https-only',
+                    'HTTPSPort' => 443,
+                    'OriginSSLProtocols' => ['TLSv1.2'],
+                    'OriginReadTimeout' => $origin->readTimeout,
+                    'OriginKeepaliveTimeout' => 5,
+                ];
+            }
+            if (! $accessFirst) {
+                $item += $access;
+            }
+            if ($origin->customHeaders !== []) {
+                $item['OriginCustomHeaders'] = array_map(
+                    static fn (string $name, string $value): array => ['HeaderName' => $name, 'HeaderValue' => $value],
+                    array_keys($origin->customHeaders),
+                    array_values($origin->customHeaders),
+                );
+            }
+            $rendered[] = $item;
+        }
+        return $rendered;
+    }
+
+    /**
+     * @param list<StackRoute> $routes
+     * @param list<StackOrigin> $origins
+     * @param string|array<string, mixed> $cachePolicy the CachePolicyId of cached routes
+     * @return list<array<string, mixed>>
+     */
+    public static function renderRoutes(array $routes, array $origins, string|array $cachePolicy): array
+    {
+        $byId = [];
+        foreach ($origins as $origin) {
+            $byId[$origin->id] = $origin;
+        }
+        $behaviors = [];
+        foreach ($routes as $route) {
+            $origin = $byId[$route->originId] ?? throw new \LogicException("Route {$route->pathPattern} names the unknown origin {$route->originId}");
+            $behavior = [
+                'PathPattern' => $route->pathPattern,
+                'TargetOriginId' => $route->originId,
+                'ViewerProtocolPolicy' => 'redirect-to-https',
+                'AllowedMethods' => $route->allMethods ? ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'] : ['GET', 'HEAD'],
+                'CachedMethods' => ['GET', 'HEAD'],
+                'CachePolicyId' => $route->cached ? $cachePolicy : self::CACHING_DISABLED,
+            ];
+            if (! $route->cached && $origin->access !== StackOrigin::S3) {
+                $behavior['OriginRequestPolicyId'] = self::ALL_VIEWER_EXCEPT_HOST_HEADER;
+            }
+            $behavior['Compress'] = true;
+            $behavior['FunctionAssociations'] = [['EventType' => 'viewer-request', 'FunctionARN' => ['Fn::GetAtt' => ['ForwardHost', 'FunctionARN']]]];
+            $behaviors[] = $behavior;
+        }
+        return $behaviors;
+    }
+
+    /** The resource that holds the access control of an origin kind. */
+    private static function accessResource(string $access): string
+    {
+        return match ($access) {
+            StackOrigin::LAMBDA_URL => 'OriginAccessHttp',
+            StackOrigin::S3 => 'OriginAccessS3',
+            default => 'OriginAccess',
+        };
+    }
+
+    /**
+     * The access controls of the origins that are not the Web Function's: Function URLs (type lambda, always) and S3.
+     *
+     * @param list<StackOrigin> $origins
+     * @param callable(string): string $name the account-unique name for a suffix (`oac-http`, `oac-s3`)
+     * @return array<string, array<string, mixed>>
+     */
+    public static function extraAccessControls(array $origins, callable $name, string $subject, string $verb): array
+    {
+        $kinds = array_unique(array_map(static fn (StackOrigin $o): string => $o->access, $origins));
+        $resources = [];
+        foreach ([StackOrigin::LAMBDA_URL => ['oac-http', 'lambda', "the HTTP functions of $subject"], StackOrigin::S3 => ['oac-s3', 's3', "the S3 origins of $subject"]] as $access => [$suffix, $type, $what]) {
+            if (! in_array($access, $kinds, true)) {
+                continue;
+            }
+            $resources[self::accessResource($access)] = [
+                'Type' => 'AWS::CloudFront::OriginAccessControl',
+                'Properties' => ['OriginAccessControlConfig' => [
+                    'Name' => $name($suffix),
+                    'Description' => "$verb $what",
+                    'OriginAccessControlOriginType' => $type,
+                    'SigningBehavior' => 'always',
+                    'SigningProtocol' => 'sigv4',
+                ]],
+            ];
+        }
+        return $resources;
     }
 
     /** The JavaScript of the viewer-request function: forwards the host, rewrites '+' in the query string to %20. */

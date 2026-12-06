@@ -195,6 +195,16 @@ final readonly class AppConfig
         return $this->functionName() . '-tenants';
     }
 
+    /**
+     * The HTTP functions served only through the domain's CloudFront distribution.
+     *
+     * @return list<HttpConfig>
+     */
+    public function httpViaDomain(): array
+    {
+        return array_values(array_filter($this->http, static fn (HttpConfig $http): bool => $http->viaDomain()));
+    }
+
     /** The function of an HTTP entry: <app>-<environment>-http-<name>. */
     public function httpFunctionName(string $name): string
     {

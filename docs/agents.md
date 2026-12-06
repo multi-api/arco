@@ -68,15 +68,15 @@ unless the user explicitly says otherwise for the case at hand.
 - **Go apps** have `arco.json` instead of `arco.php` (both at once is an error) and run a binary that listens on
   `PORT`. Queues and schedules POST to routes of the app under `/_arco/`, which the public endpoint never serves.
   See [Go apps](#go-apps-arcojson).
-- **HTTP functions:** `http('reports', routes: ['/api/v1/usage'], timeout:, memory:, maxInstances:)` (Laravel apps
+- **HTTP functions:** `http('reports', routes: ['/api/v1/usage'], timeout:, memory:, maxInstances:, via:)` (Laravel apps
   only; `arco.php` or a [config layer](config-layer.md#http-functions)'s `http`, not `arco.json`) deploys `<app>-<env>-http-<name>` behind a public Function URL on the
   `live` alias that serves only the listed routes (other paths answer 404 with `x-arco-http: not-served`); the user
   must authenticate in the app. Config errors: `config.http_requires_laravel`, `config.http_name_invalid`,
   `config.http_name_too_long`, `config.http_routes_missing`, `config.http_route_invalid` (a route that is not a string, or has `%` or other characters that are not valid in a decoded path), `config.http_timeout_invalid`,
-  `config.http_memory_invalid`, `config.http_max_instances_invalid`. `deploy --json` and `remove --json` results always
-  carry `"http"` (`{}` when none): name to `{function, url}`, only for functions that passed this deploy's check.
-  `deploy.http_failed` also covers the pre-check: a new version is invoked itself with a `GET /.arco-http-check` event before the alias moves, and a version that fails it never takes the alias and a new function never gets its URL. `info --json` and `info --resources --json` (0.28) have `http`: name to `{function, url (or null), routes, memory, timeout, maxInstances}`, and an entry may
-  carry an `error` code when the URL could not be read (`info.http_denied` names `lambda:GetFunctionUrlConfig`).
+  `config.http_memory_invalid`, `config.http_max_instances_invalid`. `via: 'domain'` (0.29; needs `domain()` and `multiapi/arco-laravel` `^0.29`) serves the function only through the environment's domain (its Function URL becomes `AWS_IAM`, CloudFront invokes it); routes then follow CloudFront path-pattern rules and share its 75 cache behaviors (CloudFront's default quota): `config.http_via_invalid`, `config.http_via_domain_needs_domain`, `config.http_via_domain_too_many_routes`, `config.http_route_taken`, `config.http_route_cached`. POST/PUT through the domain need an `x-amz-content-sha256` header, so webhook receivers keep `via: 'url'` ([details](configuration.md#serving-through-the-domain)). `deploy --json` and `remove --json` results always
+  carry `"http"` (`{}` when none): name to `{function, url, via}`, only for functions that passed this deploy's check.
+  `deploy.http_failed` also covers the pre-check: a new version is invoked itself with a `GET /.arco-http-check` event before the alias moves, and a version that fails it never takes the alias and a new function never gets its URL. `info --json` and `info --resources --json` (0.28) have `http`: name to `{function, url (or null), routes, memory, timeout, maxInstances, via, served}` (`served`: the URLs through the domain, `[]` for `via` `url`), and an entry may
+  carry an `error` code when the URL could not be read (`info.http_denied` names `lambda:GetFunctionUrlConfig`). In the `arco info` text, a `via: 'domain'` function shows `info.http_status_domain`, or `info.http_served_domain_denied` / `info.http_served_domain_unknown` (the served URLs, when the Function URL could not be read).
   Steps and warnings: `deploy.step_http`, `deploy.http_ready` (`{name, function, version, url}`), `deploy.http_failed`
   (`{name, function, error}`: a failed check, an AWS error while activating, or a missing URL; the previous version
   stays live, a new function loses its URL), `deploy.http_cleanup_failed` (`{name, function, error}`: the URL may still
@@ -84,10 +84,10 @@ unless the user explicitly says otherwise for the case at hand.
   (`{name, function, error}`: warning; the function is live and its URL works but its reserved concurrency could not be
   set or lifted, check `lambda:*FunctionConcurrency`), `deploy.http_removed` (`{name, function}`),
   `deploy.http_remove_failed` (`{name, function, error}`), `deploy.http_missing` (`{function}`),
-  `deploy.http_update_failed` (`{function, reason}`), `deploy.success_http` (`{name, url}`), `deploy.http_scan_failed` and `deploy.http_sync_failed` (`{error}`),
+  `deploy.http_update_failed` (`{function, reason}`), `deploy.success_http` (`{name, url}`), `deploy.success_http_domain` (`{name, url}`, one line per served URL), `deploy.http_linked` and `deploy.http_unlinked` (`{name, function}`, emitted once the CloudFront statements were added or removed), `deploy.http_link_failed` (`{name, function, error}`: warning; the CloudFront statements could not be updated, allow `lambda:GetPolicy`, `lambda:AddPermission`, `lambda:RemovePermission` and deploy again), `deploy.http_url_unreadable` (`{name, function, error}`: warning; the function is not routed through the domain in this deploy), `deploy.http_scan_failed` and `deploy.http_sync_failed` (`{error}`),
   `deploy.http_package_too_large` (`{max}`), `deploy.http_url_missing` (`{function}`), `remove.step_http` and
   `remove.http_scan_failed`. The URL needs `lambda:*FunctionUrlConfig`, `lambda:AddPermission`, `lambda:GetPolicy` and
-  `lambda:RemovePermission`, `lambda:InvokeFunction` (the pre-check of a new version) plus `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` on every deploy (`lambda:PutFunctionConcurrency` with `maxInstances:`) ([permissions](getting-started.md#permissions-for-http-functions)).
+  `lambda:RemovePermission`, `lambda:InvokeFunction` (the pre-check of a new version), `lambda:InvokeFunctionUrl` (the signed check of a `via: 'domain'` function) plus `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` on every deploy (`lambda:PutFunctionConcurrency` with `maxInstances:`) ([permissions](getting-started.md#permissions-for-http-functions)).
 - **Tenant domain targets:** `tenantDomains(target: ...)` validates a hostname distinct from `domain()` and needs
   `domain()` in the same environment (`validation.tenant_domain_requires_domain`). It deploys and is experimental: it was
   run on real AWS once, with an administrator profile and a Route 53 target (deploy, add, activation, requests,

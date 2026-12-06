@@ -37,15 +37,18 @@ final class TenantDomainStack
     /**
      * @param list<string> $cachedPaths
      * @param bool $originAccess sign origin requests (RevisionFactory::protectsEndpoint()); false only behind an emulator
+     * @param list<StackOrigin> $extraOrigins origins after the Web Function's own (DomainStack::httpOrigins())
+     * @param list<StackRoute> $extraRoutes behaviors placed before the cached paths and the default
      * @return array<string, mixed>
      */
-    public static function template(AppConfig $config, string $endpointDomain, array $cachedPaths, bool $originAccess = true): array
+    public static function template(AppConfig $config, string $endpointDomain, array $cachedPaths, bool $originAccess = true, array $extraOrigins = [], array $extraRoutes = []): array
     {
         $function = ['EventType' => 'viewer-request', 'FunctionARN' => ['Fn::GetAtt' => ['ForwardHost', 'FunctionARN']]];
         // As domain(): every viewer header, cookie and query string except Host, which must stay the endpoint's own
         // (the origin access control signs for it). The app reads the customer's host from X-Forwarded-Host, set by
         // the viewer-request function, and the client address from X-Forwarded-For.
         $policy = DomainStack::ALL_VIEWER_EXCEPT_HOST_HEADER;
+        $origins = [new StackOrigin('arco-endpoint', $endpointDomain, StackOrigin::LAMBDA_WEB, min($config->timeout + 2, 60)), ...$extraOrigins];
         $distribution = [
             'ConnectionMode' => 'tenant-only',
             'Enabled' => true,
@@ -60,18 +63,7 @@ final class TenantDomainStack
                 'SslSupportMethod' => 'sni-only',
                 'MinimumProtocolVersion' => 'TLSv1.2_2021',
             ],
-            'Origins' => [[
-                'Id' => 'arco-endpoint',
-                'DomainName' => $endpointDomain,
-                'OriginAccessControlId' => ['Fn::GetAtt' => ['OriginAccess', 'Id']],
-                'CustomOriginConfig' => [
-                    'OriginProtocolPolicy' => 'https-only',
-                    'HTTPSPort' => 443,
-                    'OriginSSLProtocols' => ['TLSv1.2'],
-                    'OriginReadTimeout' => min($config->timeout + 2, 60),
-                    'OriginKeepaliveTimeout' => 5,
-                ],
-            ]],
+            'Origins' => DomainStack::renderOrigins($origins, true, true),
             'DefaultCacheBehavior' => [
                 'TargetOriginId' => 'arco-endpoint',
                 'ViewerProtocolPolicy' => 'redirect-to-https',
@@ -83,17 +75,22 @@ final class TenantDomainStack
                 'FunctionAssociations' => [$function],
             ],
         ];
-        if ($cachedPaths !== []) {
-            $distribution['CacheBehaviors'] = array_map(fn (string $path) => [
+        $assetPolicy = ['Fn::GetAtt' => ['AssetCachePolicy', 'Id']];
+        $behaviors = DomainStack::renderRoutes($extraRoutes, $origins, $assetPolicy);
+        foreach ($cachedPaths as $path) {
+            $behaviors[] = [
                 'PathPattern' => $path,
                 'TargetOriginId' => 'arco-endpoint',
                 'ViewerProtocolPolicy' => 'redirect-to-https',
                 'AllowedMethods' => ['GET', 'HEAD'],
                 'CachedMethods' => ['GET', 'HEAD'],
-                'CachePolicyId' => ['Fn::GetAtt' => ['AssetCachePolicy', 'Id']],
+                'CachePolicyId' => $assetPolicy,
                 'Compress' => true,
                 'FunctionAssociations' => [$function],
-            ], $cachedPaths);
+            ];
+        }
+        if ($behaviors !== []) {
+            $distribution['CacheBehaviors'] = $behaviors;
         }
 
         // The same function as domain(). Rewriting the origin from it (cf.updateRequestOrigin) is refused by real
@@ -101,7 +98,7 @@ final class TenantDomainStack
         $code = DomainStack::functionCode();
 
         if (! $originAccess) {
-            unset($distribution['Origins'][0]['OriginAccessControlId']);
+            $distribution['Origins'] = DomainStack::renderOrigins($origins, true, false);
         }
 
         $template = [
@@ -160,7 +157,27 @@ final class TenantDomainStack
         ];
         if (! $originAccess) {
             unset($template['Resources']['OriginAccess']);
+        } else {
+            $access = DomainStack::extraAccessControls($origins, fn (string $suffix) => self::name($config, $suffix), "{$config->app}/{$config->environment}", 'Arco tenant domains: signs requests to');
+            $template['Resources'] = self::insertAfter($template['Resources'], 'OriginAccess', $access);
         }
         return $template;
+    }
+
+    /**
+     * @param array<string, mixed> $resources
+     * @param array<string, mixed> $new
+     * @return array<string, mixed>
+     */
+    private static function insertAfter(array $resources, string $key, array $new): array
+    {
+        $result = [];
+        foreach ($resources as $name => $resource) {
+            $result[$name] = $resource;
+            if ($name === $key) {
+                $result += $new;
+            }
+        }
+        return $result;
     }
 }

@@ -9,6 +9,7 @@ use Multiapi\Arco\Binary\RuntimeManifest;
 use Multiapi\Arco\Build\PresetRegistry;
 use Multiapi\Arco\Build\RunsCommands;
 use Multiapi\Arco\ConsoleRuntime\ArgumentSplitter;
+use Multiapi\Arco\Deploy\Domains\DomainStack;
 use Multiapi\Arco\Secrets\InvalidReference;
 use Multiapi\Arco\Secrets\SecretReference;
 
@@ -43,6 +44,7 @@ final class Validator
     private const HOSTNAME = '/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/';
     private const CERTIFICATE = '/^arn:aws[a-z-]*:acm:us-east-1:\d{12}:certificate\/[A-Za-z0-9-]+$/';
     public const MAX_DOMAINS = 10;
+
     /** The worker keeps 3 s to answer for its batch and skips a job with less than 4 s left: below 10 s jobs barely run. */
     public const MIN_QUEUE_TIMEOUT = 10;
     /** Minutes between schedule:run invocations: the divisors of an hour that an EventBridge rate or cron expresses. */
@@ -557,7 +559,7 @@ final class Validator
                 $result->error('config.http_routes_missing', ['name' => $name]);
             }
             foreach ([...$http->routes, ...$http->invalidRoutes] as $route) {
-                if (in_array($route, $http->invalidRoutes, true) || ! HttpRoutes::valid($route)) {
+                if (in_array($route, $http->invalidRoutes, true) || ! HttpRoutes::valid($route) || ($http->viaDomain() && ! HttpRoutes::validForDomain($route))) {
                     $result->error('config.http_route_invalid', ['name' => $name, 'route' => $route]);
                 }
             }
@@ -570,6 +572,47 @@ final class Validator
             if ($http->maxInstances !== null && $http->maxInstances < 1) {
                 $result->error('config.http_max_instances_invalid', ['name' => $name, 'value' => $http->maxInstances]);
             }
+            if ($http->via !== 'url' && $http->via !== 'domain') {
+                $result->error('config.http_via_invalid', ['name' => $name]);
+            } elseif ($http->viaDomain() && $config->domains === []) {
+                $result->error('config.http_via_domain_needs_domain', ['name' => $name]);
+            }
+        }
+        self::validateHttpViaDomain($config, $result);
+    }
+
+    /**
+     * Two via-domain functions cannot share a CloudFront path pattern, and the patterns must fit the distribution's
+     * behavior quota. Only the http patterns are counted here: the framework preset's cached paths take more slots
+     * and are added by the deploy-time guard, which sees them.
+     */
+    private static function validateHttpViaDomain(AppConfig $config, ValidationResult $result): void
+    {
+        /** @var list<array{string, string}> $seen route and function name */
+        $seen = [];
+        $patterns = [];
+        foreach ($config->httpViaDomain() as $http) {
+            $own = [];
+            foreach ($http->routes as $route) {
+                if (! HttpRoutes::validForDomain($route)) {
+                    continue;
+                }
+                foreach ($seen as [$other, $otherName]) {
+                    if ($otherName !== $http->name && HttpRoutes::overlap($route, $other)) {
+                        $result->error('config.http_route_taken', ['route' => $route, 'name' => $http->name, 'other' => $otherName]);
+                        break;
+                    }
+                }
+                $own[] = [$route, $http->name];
+                foreach (HttpRoutes::pathPatterns([$route]) as $pattern) {
+                    $patterns[$pattern] = true;
+                }
+            }
+            $seen = [...$seen, ...$own];
+        }
+        $taken = $patterns;
+        if (count($taken) > DomainStack::MAX_BEHAVIORS) {
+            $result->error('config.http_via_domain_too_many_routes', ['count' => count($taken), 'max' => DomainStack::MAX_BEHAVIORS]);
         }
     }
 
