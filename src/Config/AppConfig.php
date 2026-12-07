@@ -94,6 +94,14 @@ final readonly class AppConfig
         public ?string $tenantDomainTarget = null,
         /** declaration order, app level first */
         public array $http = [],
+        /** the web() setting */
+        public WebConfig $web = new WebConfig(),
+        /**
+         * the environment names arco.php declares (the config layer's own environment is not one)
+         *
+         * @var list<string>
+         */
+        public array $declaredEnvironments = [],
     ) {
     }
 
@@ -176,12 +184,20 @@ final readonly class AppConfig
             schedules: $this->schedules,
             tenantDomainTarget: $this->tenantDomainTarget,
             http: $this->http,
+            web: $this->web,
+            declaredEnvironments: $this->declaredEnvironments,
         );
     }
 
     public function functionName(): string
     {
         return $this->app . '-' . $this->environment;
+    }
+
+    /** The web function of event mode: <app>-<environment>-web. */
+    public function webFunctionName(): string
+    {
+        return $this->functionName() . '-web';
     }
 
     public function consoleFunctionName(): string

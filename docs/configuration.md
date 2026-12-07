@@ -99,9 +99,9 @@ rules and `adopt` are in [Config layer](config-layer.md).
 | `App::make(name)` | required | App name. Function name is `<app>-<env>` (max 56 chars, so that the console function `<app>-<env>-console` fits Lambda's 64; lowercase letters, digits, hyphens, starting with a letter; see [Names and ownership](#names-and-ownership)) |
 | `region(string)` | required | AWS region; must be one of us-east-1, us-east-2, us-west-2, ap-northeast-1, eu-west-1; app level only (see [One region per app](#one-region-per-app)) |
 | `concurrency(int)` | AWS default (64) | Upper bound of requests each instance handles at once: revision `maxConcurrencyPerEnvironment` (1 to 128). Lambda applies its own dynamic limit below it |
-| `timeout(int)` | 30 | Revision `timeoutSeconds` (3 to 900), and PHP's `max_execution_time` for web requests ([Responses](#responses)) |
-| `maxInstances(int)` | unset | Maximum running instances of the function: endpoint `scalingConfig.maxEnvironments` (2 to 10000). |
-| `rateLimit(int)` | unset | Endpoint `throttleConfig.rateLimit` (requests per second: 100 to 1000 in steps of 100, or 2000 to 10000 in steps of 1000) |
+| `timeout(int)` | 30 | Revision `timeoutSeconds` (3 to 900), and PHP's `max_execution_time` for web requests ([Responses](#responses)); in [event web mode](#event-web-mode) the function's timeout, 3 to 29, default 28 |
+| `maxInstances(int)` | unset | Maximum running instances of the function: endpoint `scalingConfig.maxEnvironments` (2 to 10000); in [event web mode](#event-web-mode) the function's reserved concurrency |
+| `rateLimit(int)` | unset | Endpoint `throttleConfig.rateLimit` (requests per second: 100 to 1000 in steps of 100, or 2000 to 10000 in steps of 1000); in [event web mode](#event-web-mode) the rate and burst of the HTTP API's stage |
 | `auth('public'\|'iam')` | `public` | Endpoint `authType`: `public` is `ApplicationManaged`, `iam` is `IamAuth` |
 | `logLevel(string)` | `info` | Revision log level: trace, debug, info, warn, error, fatal |
 | `role(arn)` | managed | Your own execution role ARN instead of the managed `arco-<app>-<env>` role |
@@ -114,6 +114,7 @@ rules and `adopt` are in [Config layer](config-layer.md).
 | `permissions(array)` | `[]` | Extra IAM statements for the managed execution role (below) |
 | `exclude(array)` / `include(array)` | preset rules | Packaging globs (below) |
 | `domain(string\|array)` | none | Custom domains served through CloudFront (below); lowercase hostnames, no wildcards, at most 10 |
+| `web(string $mode, memory: ?int, warm: int\|false\|null, requestsPerProcess: ?int)` | `function` | How the environment's web is served: `'function'`, the Lambda Web Function, or `'event'`, a classic Lambda function `<app>-<env>-web` behind an API Gateway HTTP API, kept warm by a scheduled ping; Laravel apps only; experimental (see [Event web mode](#event-web-mode)) |
 | `http(name, routes: [...], timeout: ?int, memory: ?int, maxInstances: ?int, via: ?string)` | none | A plain Lambda function with its own public Function URL that serves only the listed routes (`via: 'domain'` serves it only through the environment's `domain()`; needs `domain()`, at most 75 CloudFront path patterns in all: an exact route takes two, a prefix one; routes limited to CloudFront's path characters, no `/*`) of the app (see [HTTP functions](#http-functions)); Laravel apps only; `http(name, false)` drops an app-level entry from an environment |
 | `tenantDomains(string $target)` | none | Declare a routing hostname for customer domains; needs `domain()`; experimental (see [Tenant domain routing](#tenant-domain-routing)) |
 | `dns(string\|false $dns)` | Route 53 in the deploy account | `dns('profile')`: Route 53 in the account of that AWS profile; `dns('cloudflare')`: Cloudflare (see [Cloudflare](#cloudflare)), so a profile named `cloudflare` cannot be used here; `dns(false)`: DNS is elsewhere, Arco prints the records |
@@ -133,7 +134,7 @@ rules and `adopt` are in [Config layer](config-layer.md).
 | `vpc(subnets: [...], securityGroups: [...], endpoints: [...])` | none | Run the environment's Web Function, console, scheduler and workers inside your VPC through a Lambda network connector (see [VPC](#vpc)); 1 to 16 subnets and 1 to 5 security groups; `endpoints:` makes sure S3 and/or DynamoDB go through free gateway endpoints (see [Gateway endpoints](#gateway-endpoints)); `vpc(false)` at environment level clears an app-level `vpc()` |
 
 An *environment* in Arco is an `environment()` in `arco.php` (staging, production), each deployed as
-its own Web Function. AWS calls one running copy of a function an *execution environment*; Arco calls
+its own Web Function (or, in [event web mode](#event-web-mode), its own classic function behind an HTTP API). AWS calls one running copy of a function an *execution environment*; Arco calls
 that an **instance**, so `maxInstances()` caps how many instances one Arco environment runs.
 
 Variable names must be letters, digits and underscores (not starting with a digit); names
@@ -156,6 +157,7 @@ one of yours. The one exception is `ARCO_TELEMETRY_DISABLE`, a switch you may se
 | `ARCO_TABLES` | web, console and worker functions, with `table()` | JSON map `{"<name>": "<table>"}`, see [Tables](#tables) | stable: read it in your app; its JSON shape may gain keys |
 | `ARCO_WORKER_QUEUE`, `ARCO_QUEUE_ROUTE`, `ARCO_QUEUE_FIFO`, `ARCO_SCHEDULES`, `ARCO_QUEUE_TRIES`, `ARCO_QUEUE_MAX_RECEIVES`, `ARCO_QUEUE_MAINTENANCE`, `ARCO_BINARY_BUCKET`, `ARCO_BINARY_KEY`, `ARCO_BINARY_SHA256`, `ARCO_PHP_BINARY`, `ARCO_TMP`, `ARCO_S3_ENDPOINT`, `ARCO_BOOT_STARTED_AT` | the runtime of the console and worker functions | | internal: may change in any release, do not read them |
 | `ARCO_TIMEOUT` | the web function | `timeout()` in seconds; the runtime sets PHP's `max_execution_time` from it | internal: may change in any release, do not read it |
+| `ARCO_WEB_MODE`, `ARCO_ORIGIN_SECRET`, `ARCO_REQUESTS_PER_PROCESS` | the function `<app>-<env>-web` of [event web mode](#event-web-mode) | `event`; the origin secret (with `domain()`); `requestsPerProcess:` | internal: may change in any release, do not read them |
 | `ARCO_REQUEST_ID` | each command the console function runs (with `_X_AMZN_TRACE_ID`, the invocation's trace header) | the Lambda invocation id | internal: `multiapi/arco-laravel` shares it in the log context ([Log context](#log-context)); read `context.requestId` instead |
 | `ARCO_VARIABLES` | web, console and worker functions, with `bundleVariables()` | `s3://<code bucket>/variables/<app>/<env>/<sha256>.json` | internal: may change in any release, do not read it |
 
@@ -1468,6 +1470,293 @@ If the concurrency cannot be set or lifted, the deploy warns (`deploy.http_concu
 live. Without `lambda:GetFunctionUrlConfig`, `arco info` shows the URL as
 unknown (`info.http_denied`).
 
+## Event web mode
+
+> **Experimental.** Event web mode is new in this release. Its parts are covered by unit tests, and the end-to-end
+> suite deploys it on a local emulator (the function, its check, the API and the remove), but it has not yet been run
+> end to end on real AWS. Try it on a staging environment first, and tell us what you find.
+
+By default an environment's web is a Lambda Web Function. `web('event')` serves it from a classic Lambda function
+instead, `<app>-<env>-web`, behind an API Gateway **HTTP API** that Arco creates, kept warm by a ping that Arco
+schedules. `domain()` keeps working: CloudFront stays in front, with the HTTP API as its origin and `public/` on S3.
+This is how many Laravel apps run on Lambda today; to move one deployed with Bref and the Serverless Framework, read
+[Migrating from Bref](migrating-from-bref.md).
+
+```php
+->environment('production', fn (Environment $env) => $env
+    ->web('event')                                       // classic Lambda + HTTP API
+    ->domain('shop.example.com'))
+
+->web('event', memory: 1024, warm: 5, requestsPerProcess: 250)
+->web('function')                                        // the default: the Web Function
+```
+
+### When to use it
+
+A Web Function instance is a 2 vCPU / 2 GB environment that handles many requests at once and is billed for its time
+while it handles them. An event function handles one request at a time per instance and is billed per request, by API
+Gateway and by Lambda, plus the milliseconds each request takes at `memory:`. With modest traffic of short requests the
+event function can cost less; with heavy traffic, long requests or streamed responses the Web Function usually wins,
+and it has none of the limits below. Compare both with your own traffic and request durations before switching, as
+for [HTTP functions](#when-to-use-it).
+
+Prices per million requests at the time of writing (us-east-1; check AWS's pricing pages for your region):
+
+| Per million requests | |
+|---|---|
+| API Gateway HTTP API | US$1.00 (the first 300 million a month) |
+| CloudFront HTTPS requests (with `domain()`) | about US$1.00 (US and Europe) |
+| Lambda | requests plus GB-seconds at `memory:` |
+
+Static files add S3 requests on CloudFront cache misses only (US$0.0004 per 1,000 GETs) and the storage of the build
+output. The warm-up adds one invocation every `warm` minutes (8,640 a month at 5 minutes). All three are small next to
+the rest.
+
+What event mode does not have, in this release: streamed responses, responses over 6 MB, requests longer than
+29 seconds, `auth('iam')`, `tenantDomains()` and process apps (see [Limits](#limits-of-event-web-mode)).
+
+### Options
+
+| Option | Default | What it does |
+|---|---|---|
+| mode (first argument) | `'function'` | `'function'` (the Web Function) or `'event'`; anything else is `config.web_mode_invalid` |
+| `memory:` | 1024 | MB, 128 to 10240 (`config.web_memory`); Lambda gives CPU in proportion. Event mode only |
+| `warm:` | 5 | Minutes between warm-up pings, 1 to 60, or `false` for no ping (`config.web_warm`). Event mode only |
+| `requestsPerProcess:` | none | After this many requests the process exits once its answer is sent, and Lambda starts a fresh one for the next request; at least 1 (`config.web_requests_per_process`). Bref calls it `BREF_LOOP_MAX`. Event mode only |
+
+`web()` is set at app or environment level. Each option merges on its own: an environment's `web('event')` keeps an
+app-level `memory:`, and an environment's `web('function')` turns event mode off there. A
+[config layer](config-layer.md#settings) sets it as `settings.web`; `arco.json` has no `web` key.
+
+The other settings in event mode:
+
+- **`timeout()`** is the function's timeout. API Gateway waits at most 30 seconds for an answer, so event mode refuses
+  more than 29 (`config.web_event_timeout`, `{timeout, max}`). Without `timeout()` it is 28, not 30.
+- **`maxInstances()`** is the function's reserved concurrency, taken from the account's unreserved Lambda concurrency.
+  Not setting it lifts any reserved concurrency the function has, as for `http()`'s `maxInstances:`.
+- **`rateLimit()`** throttles the HTTP API's `$default` stage: the value is both the rate and the burst. API
+  Gateway's account limits still apply above it: by default 10,000 requests per second with a bucket of 5,000
+  across all the account's APIs in a region (2,500 and 1,250 in newer regions such as Milan, Jakarta and Zurich;
+  AWS lists them in [Amazon API Gateway quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/limits.html)),
+  and a higher rate can be requested from AWS. Removing `rateLimit()` deletes and recreates the stage, because API
+  Gateway cannot reliably clear stage limits in place: the API answers 404 for a few seconds during that deploy.
+- **`concurrency()`** has no meaning (one request at a time per instance): a validation warning says it is ignored
+  (`config.web_event_ignored`, `{setting}`).
+- **`auth('iam')`** is refused (`config.web_event_auth`); the web is public, or reachable only through CloudFront
+  with `domain()` (see [Protecting the origin](#protecting-the-origin)).
+- **`tenantDomains()`** is refused (`config.web_event_tenant_domains`), and so is an `http()` function with
+  `via: 'domain'` (`config.web_event_http_via_domain`, `{name}`): the distribution's routes go to the API and the
+  bucket. An `http()` function with `via: 'url'` works as usual.
+- **`runtime()`**: the function runs the console package, so the PHP version, `phpIni()` and the extensions are those
+  of the console function. Octane, FrankenPHP and their settings (`workers()`, `maxThreads()`, `threads()`) do not
+  apply.
+- **`vpc()`**: the function runs in the VPC as the console and workers do.
+- **Process apps** (`arco.json` or `go.mod`) cannot use event mode (`config.web_event_requires_laravel`).
+- **Names.** `<app>-<env>-web` must fit Lambda's 64 characters (`validation.function_name_length`). Classic functions
+  and Web Functions share Lambda's names, so the validator refuses an environment `x` in event mode next to an
+  environment `x-web` in the same file (`config.web_event_name_collision`), and the deploy refuses, even with
+  `--force`, a `<app>-<env>-web` function tagged for another app or environment (`deploy.not_owned`) or a Web Function
+  of that name (`deploy.web_name_taken`).
+- **Packages.** Event mode needs `multiapi/arco-laravel` `^0.30`; the deploy stops
+  before any change with `deploy.needs_packages` and the `composer require` line otherwise.
+
+### What gets deployed
+
+- **The function** `<app>-<env>-web`: a classic Lambda (arm64) running the Laravel app through
+  `multiapi/arco-laravel`'s HTTP loop, with a `live` alias, the `arco:app` and `arco:environment` tags and the
+  environment's execution role. It runs the console package (the web package is not uploaded), which must stay under
+  Lambda's 250 MB limit for classic functions (`deploy.web_package_too_large`).
+- **The HTTP API** `<app>-<env>` (API Gateway v2), tagged like the rest: one Lambda proxy integration on the `live`
+  alias (payload format 2.0, timeout `timeout() + 1` seconds, at most 30), the route `$default`, the stage `$default`
+  (auto-deploy, throttled by `rateLimit()`), and the statement `arco-web-gateway` on the function letting this API,
+  and only this API, invoke it.
+- **The warm-up rule** `arco-<app>-<env>-web-warm` (EventBridge, `rate(<warm> minutes)`), targeting the `live` alias,
+  with the statement `arco-web-warm`.
+- **With `domain()`**: the assets bucket `<app>-<env>-assets-<account>` and the CloudFront distribution (below).
+- **No Web Function** and no Web Function endpoint.
+
+### How requests are served
+
+The function answers, in this order: a warm-up ping; a request without the origin header, with `domain()` (403); the
+reserved `/.arco-http-check` (404 with `x-arco-http: not-served`, used by the deploy's check); a file of `public/`
+(see [Static files](#static-files-in-event-mode)); and everything else goes to Laravel. There is no route list: every
+other path reaches the app.
+
+- **Laravel stays booted.** Between requests the process keeps the application booted and resets what Laravel expects
+  per request, exactly as an HTTP function does: read [A warm function keeps Laravel booted](#a-warm-function-keeps-laravel-booted)
+  for what is reset and what is not. A broken provider or configuration fails the boot (`Arco.HttpInit` in the logs
+  and in the deploy check). `requestsPerProcess:` restarts the process after that many requests, for apps that leak
+  memory.
+- **One request at a time.** An instance serves one request; concurrent requests start more instances, each with a
+  cold start (Laravel boots once per instance).
+- **Host and client IP.** Without `domain()` they are what API Gateway reports, and any incoming `X-Forwarded-*` or
+  `Forwarded` header is dropped. With `domain()`, and only when the origin header is valid, the host is the viewer's
+  (`X-Forwarded-Host`, which CloudFront's `ForwardHost` function writes) and the client IP is CloudFront's
+  `CloudFront-Viewer-Address`, so `request()->ip()` is the viewer's address and cannot be chosen by the viewer.
+- **The API Gateway request context** (`requestContext` of the event: request id, stage, ...) is the request attribute
+  `arco.request_context`: `$request->attributes->get('arco.request_context')`.
+- **Binary responses** are detected per response and sent base64-encoded: there is nothing to configure (Bref's
+  `BREF_BINARY_RESPONSES` has no counterpart).
+- **Compression.** Text bodies over 1 KB are gzip-compressed when the request accepts gzip and the response has no
+  `Content-Encoding` (not for ranges, `206` or `Cache-Control: no-transform`; a strong `ETag` becomes weak, and `Vary`
+  gains `Accept-Encoding`).
+- **Timeout.** Lambda stops the function at `timeout()`; API Gateway then answers with an error. The runtime also
+  sets PHP's time limit to `timeout()` for each request, but PHP counts CPU time on Linux, not the time spent waiting
+  for a database or an HTTP call, so a request blocked on I/O is stopped by Lambda, not by PHP.
+- **Logs** go to `/aws/lambda/<app>-<env>-web` (no `.local` copy): `arco logs --source web` reads it, and
+  `logRetention()` applies to it. Headers over 9.5 KB log a warning (`{"arco":"warning","type":"headers_too_large"}`)
+  with the request id, because API Gateway turns more than 10 KB of response headers into a 500.
+- **Telemetry:** each request counts as a `web` invocation ([Telemetry](telemetry.md)); warm-up pings do not.
+
+### Warm-up
+
+Every `warm` minutes the rule invokes the `live` alias with `{"arco": "warm"}`. The function answers at once, without
+running a Laravel request, logging it or counting it, so one instance stays booted between visits. Only one: when two
+requests arrive together, the second starts its own instance. `warm: false` deletes the rule on the next deploy. If
+the rule cannot be created or updated, the deploy warns (`deploy.web_warm_failed`, `{error}`) and stays live.
+
+### Static files in event mode
+
+There is no web server in front of PHP in event mode, so `public/` is served another way.
+
+**With `domain()`**, from S3, as Lift does for Bref apps:
+
+- The deploy uploads every file of `public/` to the assets bucket after the function's check and before the deploy
+  commands, so new pages never point at files that are not there yet (`deploy.step_web_assets`, `{count}`). Unchanged
+  files are skipped. Not uploaded: PHP files (`php`, `phtml`, `phar`, `inc`), any path with a segment starting with a dot
+  (`.htaccess`, `.well-known/...`), at the top level the `storage` link and Vite's `hot` file, and a top-level name
+  with a character CloudFront cannot take in a path pattern (anything but letters, digits and `_ - . $ ~ " ' @ : + &`:
+  a space, `*`, `?`, `%`, parentheses...). The function serves the files that stay out of the bucket, up to about
+  4.5 MB each (a larger one answers `500` with `x-arco-error: static-file-too-large`). Paths under `.well-known/`
+  reach the app: serve them with a route if you need them. A request for a file that is not in the bucket answers
+  `403` from S3, not `404`.
+- `Content-Type` comes from the extension; `Cache-Control` is `public, max-age=31536000, immutable` under `build/`
+  and `public, max-age=300` elsewhere, so a changed unhashed file may be served from a cache for up to 5 minutes.
+- The bucket is private (public access blocked, encrypted) and only the environment's distribution may read it,
+  through an S3 origin access control. It is tagged `arco:managed=web-assets` and holds build output, not data:
+  `arco remove` empties and deletes it, the one exception to "user data stays".
+- CloudFront gets one cached behavior per top-level entry of `public/` (a directory `d` gives `/d/*`, a file `f` gives
+  `/f`), in front of the default behavior that goes to the API. CloudFront allows 75 behaviors per distribution by
+  default (an adjustable quota; Arco checks the default): with more top-level entries, the deploy stops before any AWS
+  change with `deploy.web_assets_too_many_paths` (`{count, max}`). Move top-level files into a directory, which takes
+  one behavior.
+- A file that leaves `public/` stays in the bucket until the next successful deploy after the one that removed it, so
+  pages rendered by the previous version keep working during the switch. A file whose content changes under the same
+  name is overwritten before the new version is verified: if the verification fails and traffic goes back, the
+  previous version serves the new copy. Use hashed file names (Vite's `public/build/`) for anything that changes with
+  the code. If the old files cannot be deleted, the deploy warns (`deploy.web_assets_prune_failed`, `{bucket, error}`).
+
+**Without `domain()`** there is no bucket and no CloudFront: the function serves the files of `public/` itself, so the
+API URL works for testing. Only existing files, never PHP, never a path with a dot segment, never a link that points
+outside `public/` (so `public/storage` is not served: use [`storage()`](#storage) with public prefixes). Each file is
+read whole and sent base64-encoded within Lambda's 6 MB, so a binary file over about 4.5 MB answers 500. There is no
+`304 Not Modified`: every request sends the whole file. The same `Cache-Control` rules apply.
+
+### Protecting the origin
+
+API Gateway does not take CloudFront's origin access control, so with `domain()` Arco protects the origin with a
+shared secret instead:
+
+- CloudFront sends the header `x-arco-origin: <secret>` with every request to the API. The secret is random,
+  generated on the first event-mode deploy with `domain()`, kept in the function's environment and read back from the
+  function on later deploys, so both sides always hold the same value. Arco never prints it, nor writes it to steps,
+  `--json` or error messages.
+- A request without the right header answers `403` with `x-arco-web: origin-denied`, before Laravel runs. The API's
+  `execute-api` URL is public DNS, so such requests still reach API Gateway and Lambda (and count as requests for
+  both); `rateLimit()` applies to them too.
+- Anyone who can read the function's configuration (`lambda:GetFunctionConfiguration`) can read the secret: treat
+  that permission as access to the origin.
+- Because the host and the client IP come from CloudFront only when the header is valid, the
+  [known residual](#protecting-the-endpoint) of the Web Function (a viewer-chosen `X-Forwarded-For`) does not apply in
+  event mode.
+
+Without `domain()` there is no secret, and the `execute-api` URL is the public address of the web.
+
+### Deploy, verify, rollback and remove
+
+A deploy in event mode keeps the usual order, with the function's version in place of a Web Function revision:
+
+1. Build and upload the console package.
+2. **Prepare** (`deploy.step_web_function`, `{function}`): create or update `<app>-<env>-web` and publish a version.
+   `live` does not move.
+3. **Check**: Arco invokes that version with a synthetic HTTP API event for `GET /.arco-http-check` (with the origin
+   header when there is one). It must answer `404` with `x-arco-http: not-served` and no function error, which proves
+   that the process boots. Otherwise the deploy fails with `deploy.web_check_failed` (or `deploy.web_check_failed_first`
+   on a first deploy), `{function, version, error}`, and nothing public changed.
+4. **Static files** to the assets bucket (with `domain()`), then the deploy commands.
+5. **Release** (`deploy.step_traffic`): `live` moves to the version, the HTTP API is created or updated
+   (`deploy.step_web_gateway`, `{url}`) and the reserved concurrency is set. If this fails, `live` goes back (on a first
+   deploy, the API is deleted); a failed undo is the warning `deploy.web_undo_failed` (`{function, error}`).
+6. **Verify**: the preset's health path (`/up`) through the API URL, with the origin header if any, so the app itself
+   is checked. On failure `live` goes back to the previous version. On a first deploy there is none: the API this
+   deploy created and the `live` alias are deleted and the function stays without traffic (`deploy.web_api_removed`,
+   `{function}`).
+7. Then, as usual: console alias, scheduler, workers, HTTP functions and the domain stack (origin = the API, plus the
+   bucket policy), the clean-up of a [mode switch](#switching-web-modes), the warm-up rule, and the clean-up of old
+   function versions (the new and the previous one are kept) and old static files.
+
+There is no `arco rollback` command: rolling back is the automatic step of a failed verification. `arco deploy` prints
+the API URL (`deploy.success_web_event`, `{url}`); with `domain()` that URL answers only through CloudFront.
+`arco deploy --json` has `web` in the result: `{mode, function, url}`, where `url` is the HTTP API's URL in event mode
+and the Web Function's endpoint URL in function mode. `arco remove --json` and refused results carry `"web": null`.
+
+`arco info` shows a `Web (event mode)` row with the function, the API URL and the warm-up interval. `arco info --json`
+has `web`: `{mode, function, url, memory, timeout, warm, requestsPerProcess}` (`memory`, `warm` and
+`requestsPerProcess` are `null` in function mode), and `endpoint_auth` is `NONE` in event mode. `arco info --resources`
+lists the function, the API (type `apigateway:apis`), the warm-up rule and the assets bucket, and `--json` carries the
+same `web`.
+
+`arco remove` deletes, each after its ownership check (any foreign one refuses the remove before anything is deleted):
+the warm-up rule, the HTTP API, the function and the assets bucket (emptied first; `remove.step_web`, `{name}`), then,
+as usual, the CloudFront stack, the DNS records and the rest. Queues, buckets of `storage()` and tables stay. A bucket
+named like the assets bucket but without the `arco:managed=web-assets` tag is not the assets bucket and is kept. The
+bucket errors are `remove.web_assets_not_owned` and `remove.web_assets_remove_stuck` (`{bucket}`; an object lock or a
+policy that denies deletes). When event mode left resources but `arco.php` now says `web('function')` and the function
+is already gone (a remove that stopped half way), `remove` still finds the API, the rule and the bucket by their tags
+and deletes them.
+
+### Switching web modes
+
+An existing environment can move between `web('function')` and `web('event')` with a deploy:
+
+- **Function to event.** The deploy creates and checks the event function and the API as above. With `domain()` the
+  same distribution moves its origin to the API: the deploy waits until the distribution is `Deployed`, then removes
+  the Web Function's `ArcoCloudFront` statement and deletes the Web Function (`deploy.step_web_switch`, `{from, to}`),
+  with no downtime. Without `domain()` the web address changes (`deploy.web_url_changed`, `{from, to}`).
+- **Event to function.** The mirror: the Web Function is created and verified, the origin moves back (with the origin
+  access control), then the warm-up rule, the API, the assets bucket and the event function are deleted.
+- A failure before the origin moves leaves the old mode serving and deletes nothing. A failure of the clean-up after
+  it is the warning `deploy.web_switch_failed` (`{error}`): the old resources get no traffic and the next deploy tries
+  again.
+- Do the switch with `domain()` still set. Function to event with `domain()` just removed, while its stack still
+  exists, is refused before any change (`deploy.web_switch_domain_left`, `{stack, from, to}`); event to function in
+  the same situation keeps the event resources with the warning `deploy.web_switch_kept` (`{from, to, stack}`).
+- Other warnings of the switch: `deploy.web_switch_skipped` (`{function}`, a Web Function whose tags could not be read
+  or written was not deleted), `deploy.web_switch_unchecked` (`{function, error}`, a function-mode deploy could not
+  look for a left event function) and `deploy.web_switch_stack_unreadable` (`{stack, function, error}`).
+
+Every verified function-mode deploy looks for a left `<app>-<env>-web` (`lambda:GetFunctionConfiguration`); a profile
+without that permission simply skips the switch clean-up.
+
+### Limits of event web mode
+
+- **30 seconds.** API Gateway HTTP APIs wait at most 30 s for the function: `timeout()` is 29 at most (28 by default).
+- **6 MB.** Requests and responses go through Lambda's 6 MB invoke payload. A larger response answers `500` with
+  `x-arco-error: response-too-large` and logs `{"arco":"error","type":"response_too_large"}`; binary bodies are
+  base64-encoded, so their limit is about 4.5 MB. Send large files from S3 ([`storage()`](#storage)) instead.
+- **No streaming yet.** The answer is buffered and sent when the app has finished it: `response()->stream()` and
+  server-sent events arrive in one piece at the end, and `defer()` and terminate callbacks run before the answer is
+  sent, so they delay it. [Responses](#responses) describes the Web Function, which streams.
+- **10 KB of response headers**, or API Gateway answers 500 (the function logs a warning above 9.5 KB).
+- No `auth('iam')`, no `tenantDomains()`, no process apps, no WebSockets, no API Gateway authorizers, usage plans or
+  API keys, and no custom domain on API Gateway itself (`domain()` is on CloudFront). The app handles CORS.
+
+### Permissions for event web mode
+
+The deploy profile needs API Gateway, EventBridge, Lambda and (with `domain()`) S3 and CloudFront actions on top of
+the minimal ones: [Permissions for event web mode](getting-started.md#permissions-for-event-web-mode). The execution
+role only gains the function's log group.
+
 ## Responses
 
 Lambda Web Functions forward HTTP to the web server inside the function (FrankenPHP for Laravel), and send its
@@ -1547,6 +1836,11 @@ After the function is deployed and verified, `deploy`:
 3. **DNS**: `A` and `AAAA` alias records to the distribution in Route 53, or a `CNAME` to it in Cloudflare.
 
 The summary lists `https://<domain>` for every domain next to the endpoint URL.
+
+In [event web mode](#event-web-mode) the same distribution has the HTTP API as its origin, protected by an origin
+header instead of an origin access control (see [Protecting the origin](#protecting-the-origin)), and serves
+`public/` from an S3 bucket ([Static files in event mode](#static-files-in-event-mode)); the preset's cached paths are
+replaced by one behavior per top-level entry of `public/`.
 
 ### Tenant domain routing
 
@@ -2090,6 +2384,9 @@ With `tenantDomains()`, customer domains are counted and deleted (only with `--f
 
 ### Protecting the endpoint
 
+This section is about the Web Function. In event web mode the origin is protected differently: see
+[Protecting the origin](#protecting-the-origin).
+
 With `domain()`, only the environment's CloudFront distribution can call the Web Function endpoint (0.11.4). Arco:
 
 - sets the endpoint to `IamAuth`, whatever `auth()` says (`auth('iam')` with `domain()` is allowed and means the same);
@@ -2131,6 +2428,8 @@ app sees. Do not rely on `request()->ip()` for rate limiting, audit logs or allo
 
 - The origin read timeout is `timeout() + 2` seconds, at most 60 (CloudFront's default limit).
 - One distribution per environment; no WAF, no apex redirects.
+- In event web mode, one cache behavior per top-level entry of `public/`, at most 75 (CloudFront's default quota,
+  `deploy.web_assets_too_many_paths`).
 
 ## VPC
 
@@ -2681,6 +2980,8 @@ starting with `ARCO` stay reserved.
   stops before any change with `deploy.runtime_kind_changed` (`{function, runtime}`) when the existing console or a
   worker runs the other kind's runtime. Run `arco remove --env=<env>` first (queues, buckets and tables stay).
 - X-Ray, WebSockets, Laravel's failed-jobs table (queues have dead-letter queues instead) and cgo.
+- [Event web mode](#event-web-mode): `web('event')` (from `arco.php` or a layer's `settings.web`) fails with
+  `config.web_event_requires_laravel`, like `http()`.
 
 `arco remove` also deletes the schedule rules (found by tag), with the console and the workers; queues, buckets and
 tables stay, as for PHP. If the rules cannot be looked up, `remove` warns `remove.schedule_scan_failed` (`{error}`) and

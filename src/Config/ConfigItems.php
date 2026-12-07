@@ -80,15 +80,16 @@ final class ConfigItems
      * (`queue:<name>`, `queue:<name>:dlq`, `storage:<name>`, `table:<name>`, `cache`, `failed-jobs`) or a schedule rule's
      * `arco:schedule` tag, by the names
      * Arco gives otherwise. What Arco always makes (web function, execution role, log groups, stacks, Resource
-     * Group) is `default` without options; a resource whose item is no longer in the config is `null`/`null`.
+     * Group; in event web mode its web function, HTTP API, warm-up rule and assets bucket) is `default` without options; a resource whose item is no longer in the config is `null`/`null`.
      * The scheduler rule and CloudFront function names are the deployer's, so the caller passes them.
      *
      * @param array<string, string> $tags
      * @param string $schedulerRule the name Arco gives the scheduler rule (SchedulerRule::name())
      * @param string $cloudFrontFunction the name Arco gives the CloudFront function (DomainStack::functionName())
+     * @param string $warmRule the name Arco gives event web mode's warm-up rule (WarmRule::name())
      * @return array{source: ?string, options: ?array<string, mixed>}
      */
-    public static function forResource(AppConfig $config, string $type, string $name, array $tags, string $schedulerRule, string $cloudFrontFunction): array
+    public static function forResource(AppConfig $config, string $type, string $name, array $tags, string $schedulerRule, string $cloudFrontFunction, string $warmRule = ''): array
     {
         $tag = $tags['arco:resource'] ?? null;
         if ($tag !== null) {
@@ -102,13 +103,22 @@ final class ConfigItems
         if ($type === 'events:rule' && $schedule !== null && $schedule !== '') {
             return self::schedule($config, $schedule) ?? self::none();
         }
+        // Event web mode's assets bucket: Arco's own, like the web function.
+        if ($type === 's3' && ($tags['arco:managed'] ?? null) === 'web-assets') {
+            return ['source' => 'default', 'options' => null];
+        }
         return match ($type) {
             'lambda:function' => self::function($config, $name),
             'sqs' => self::queueByName($config, $name),
             's3' => self::storageByName($config, $name),
+            // Event web mode's HTTP API: what Arco always makes in that mode.
+            'apigateway:apis' => ['source' => 'default', 'options' => null],
             'dynamodb:table' => self::tableByName($config, $name),
-            'events:rule' => $name === $schedulerRule && $config->scheduler !== null
-                ? self::found(self::source($config, 'scheduler'), ['scheduler' => $config->scheduler]) : self::none(),
+            'events:rule' => match (true) {
+                $name === $schedulerRule && $config->scheduler !== null => self::found(self::source($config, 'scheduler'), ['scheduler' => $config->scheduler]),
+                $name === $warmRule && $warmRule !== '' => ['source' => 'default', 'options' => null],
+                default => self::none(),
+            },
             'lambda:network-connector' => $config->vpc !== null ? self::found(self::source($config, 'vpc'), self::vpcOptions($config->vpc)) : self::none(),
             'cloudfront:distribution', 'acm:certificate' => self::domains($config),
             'cloudfront:function' => $name === $cloudFrontFunction ? self::domains($config) : self::none(),
@@ -145,7 +155,7 @@ final class ConfigItems
     /** @return array{source: ?string, options: ?array<string, mixed>} */
     private static function function(AppConfig $config, string $name): array
     {
-        if ($name === $config->functionName()) {
+        if ($name === $config->functionName() || $name === $config->webFunctionName()) {
             return ['source' => 'default', 'options' => null];
         }
         if ($name === $config->consoleFunctionName()) {

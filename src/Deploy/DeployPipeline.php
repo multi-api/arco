@@ -478,17 +478,30 @@ final class DeployPipeline
         // The console zip and the binary are derived from the web zip in a scratch directory.
         $work = sys_get_temp_dir() . '/arco-console-' . bin2hex(random_bytes(4));
         try {
-            // The queue workers and the HTTP functions run the console zip too: it is built when either exists even if the console is off.
+            // The queue workers, the HTTP functions and the event mode web function run the console zip too: it is built
+            // when any exists even if the console is off.
             $console = $config->isProcess()
                 ? self::processConsole($config, $package)
-                : ($config->consoleEnabled() || $config->queues !== [] || $config->http !== [] ? $this->consoleArtifacts($config, $projectDir, $package, $work, $plan, $onStep) : null);
+                : ($config->consoleEnabled() || $config->queues !== [] || $config->http !== [] || $config->web->isEvent() ? $this->consoleArtifacts($config, $projectDir, $package, $work, $plan, $onStep) : null);
             if ($console === null && $config->queues !== []) {
                 // Before any AWS change: without the zip there are no workers, and the queues would never be read.
                 throw DeployException::make('deploy.workers_package_too_large', ['max' => (int) round(ConsoleFunction::MAX_UNZIPPED_BYTES / 1048576)]);
             }
+            if ($console === null && $config->web->isEvent()) {
+                // Before any AWS change: in event mode the web function itself runs the console zip.
+                throw DeployException::make('deploy.web_package_too_large', ['max' => (int) round(ConsoleFunction::MAX_UNZIPPED_BYTES / 1048576)]);
+            }
             if ($console === null && $config->http !== []) {
                 // Before any AWS change: the HTTP functions would never exist, and their routes would stay on the web function.
                 throw DeployException::make('deploy.http_package_too_large', ['max' => (int) round(ConsoleFunction::MAX_UNZIPPED_BYTES / 1048576)]);
+            }
+
+            if ($console !== null && $config->web->isEvent() && $config->domains !== []) {
+                // Before any AWS change: one CloudFront behavior per top-level entry of public/.
+                $behaviors = count(AssetsBucket::paths(AssetsBucket::entries($console->package->path)));
+                if ($behaviors > DomainStack::MAX_BEHAVIORS) {
+                    throw DeployException::make('deploy.web_assets_too_many_paths', ['count' => $behaviors, 'max' => DomainStack::MAX_BEHAVIORS]);
+                }
             }
 
             // Before any AWS change: the behaviors of via: 'domain' functions and the preset's cached paths share one distribution.
@@ -502,6 +515,10 @@ final class DeployPipeline
 
             $since = (int) floor(microtime(true) * 1000) - 5000;
             $prepared = $deployer->prepare($config, $package, $console, $variables, $onStep);
+            if ($config->web->isEvent() && $config->domains !== []) {
+                // Event mode behind CloudFront: the public/ files are on S3 before the commands run and live moves.
+                $deployer->uploadAssets($config, $console, $onStep(...));
+            }
             $ran = $plan === null ? [] : $this->runCommands($config, $prepared, $plan, $onStep);
             $result = $deployer->release($config, $prepared, $onStep);
             try {
@@ -510,18 +527,38 @@ final class DeployPipeline
             } catch (Throwable $e) {
                 // Traffic already moved to an unverified revision: put it back before failing. The
                 // console's live alias has not moved yet, so it needs no rollback.
-                if ($result->previousRevisionId !== null) {
-                    $onStep('deploy.rolling_back', ['revision' => $result->previousRevisionId]);
-                    $deployer->rollback($config, $result->previousRevisionId);
+                // In event mode a failed undo is a warning: the verification error is the one to report.
+                try {
+                    if ($result->previousRevisionId !== null) {
+                        $onStep('deploy.rolling_back', ['revision' => $result->previousRevisionId]);
+                        $deployer->rollback($config, $result->previousRevisionId);
+                    } elseif ($config->web->isEvent()) {
+                        $this->removeFirstApi($config, $deployer, $onStep);
+                    }
+                } catch (Throwable $undo) {
+                    if (! $config->web->isEvent()) {
+                        throw $undo;
+                    }
+                    $onStep('deploy.web_undo_failed', ['function' => $config->webFunctionName(), 'error' => self::errorMessage($undo)]);
                 }
                 throw $e;
             }
 
             $rolledBack = false;
-            if (! $verification->ok && $result->previousRevisionId !== null) {
-                $onStep('deploy.rolling_back', ['revision' => $result->previousRevisionId]);
-                $deployer->rollback($config, $result->previousRevisionId);
-                $rolledBack = true;
+            try {
+                if (! $verification->ok && $result->previousRevisionId !== null) {
+                    $onStep('deploy.rolling_back', ['revision' => $result->previousRevisionId]);
+                    $deployer->rollback($config, $result->previousRevisionId);
+                    $rolledBack = true;
+                } elseif (! $verification->ok && $config->web->isEvent()) {
+                    $this->removeFirstApi($config, $deployer, $onStep);
+                }
+            } catch (Throwable $undo) {
+                if (! $config->web->isEvent()) {
+                    throw $undo;
+                }
+                // The failed verification is still reported (the outcome says it was not rolled back).
+                $onStep('deploy.web_undo_failed', ['function' => $config->webFunctionName(), 'error' => self::errorMessage($undo)]);
             }
             // `arco command` and tinker follow the live alias: it moves only to a version whose web revision works.
             $consoleActivated = false;
@@ -605,6 +642,24 @@ final class DeployPipeline
             if ($verification->ok && $config->domains !== []) {
                 $result = $deployer->attachDomains($config, $result, $preset instanceof CachesPaths ? $preset->cachedPaths() : [], $onStep, $preset->healthPath());
             }
+            // A switch of web mode ends here, once the new mode is verified and (with domain()) the distribution serves
+            // it: what the other mode left is deleted. A failure is a warning: the next deploy tries again.
+            if ($verification->ok) {
+                try {
+                    $deployer->switchWeb($config, $result, $onStep(...));
+                } catch (Throwable $e) {
+                    $onStep('deploy.web_switch_failed', ['error' => self::errorMessage($e)]);
+                }
+            }
+            // Event mode: the warm-up rule only once the web function's live alias serves a verified version. A failure
+            // is a warning: the deploy is verified and live. (Old public/ files go with prune(), below.)
+            if ($verification->ok && $config->web->isEvent()) {
+                try {
+                    $deployer->warm($config, $result, $onStep(...));
+                } catch (Throwable $e) {
+                    $onStep('deploy.web_warm_failed', ['error' => self::errorMessage($e)]);
+                }
+            }
             $coldStartLookup = null;
             // ARCO_DEFER_COLD_START=1 (Arco Cloud): skip the wait and report where to read the cold start later.
             // Never for an auth('iam') endpoint verify() already waited on: its init report was its health check.
@@ -626,6 +681,18 @@ final class DeployPipeline
         } finally {
             (new Filesystem())->remove($work);
         }
+    }
+
+    /**
+     * Event mode's first deploy failed its verification: no earlier version to go back to, so the HTTP API this deploy
+     * created goes (the function stays, without traffic).
+     *
+     * @param callable(string, array<string, string|int>): void $onStep
+     */
+    private function removeFirstApi(AppConfig $config, Deployer $deployer, callable $onStep): void
+    {
+        // The deployer reports deploy.web_api_removed when it deleted one.
+        $deployer->rollback($config, null, onStep: $onStep);
     }
 
     /**

@@ -72,7 +72,7 @@ final class TaggedResources
                     'arn' => $arn,
                     'retained' => ! self::removed($config, $type, $name, $tags),
                     'relations' => [],
-                    ...ConfigItems::forResource($config, $type, $name, $tags, SchedulerRule::name($config), DomainStack::functionName($config)),
+                    ...ConfigItems::forResource($config, $type, $name, $tags, SchedulerRule::name($config), DomainStack::functionName($config), WarmRule::name($config)),
                 ];
             }
             $token = Aws::string($page['PaginationToken'] ?? null);
@@ -261,6 +261,10 @@ final class TaggedResources
         $parts = explode(':', $arn, 6);
         $service = $parts[2] ?? '';
         $resource = $parts[5] ?? $arn;
+        // API Gateway spells its resources as paths: arn:aws:apigateway:<region>::/apis/<id>.
+        if ($service === 'apigateway') {
+            $resource = ltrim($resource, '/');
+        }
         // The resource type ends at the first "/" or ":" (function:name, table/name, log-group:/aws/...).
         $at = strcspn($resource, '/:');
         if ($at === strlen($resource)) {
@@ -281,7 +285,7 @@ final class TaggedResources
 
     /**
      * Whether `arco remove` deletes the resource: the functions (web, console, every worker and HTTP function found by
-     * tag), the scheduler rule, the schedule rules, both stacks with what the domain stack made, the managed certificate and
+     * tag, event mode's web function), the scheduler rule, the schedule rules, event mode's warm-up rule, HTTP API and assets bucket, both stacks with what the domain stack made, the managed certificate and
      * the Resource Group. The resources stack's queues, buckets and tables are retained.
      *
      * @param array<string, string> $tags
@@ -292,12 +296,16 @@ final class TaggedResources
         return match (true) {
             // Its ARN carries the id, not the name; remove deletes the environment's connector.
             $type === 'lambda:network-connector' => true,
-            str_starts_with($type, 'lambda:') => $name === $config->functionName() || $name === $config->consoleFunctionName()
+            str_starts_with($type, 'lambda:') => $name === $config->functionName() || $name === $config->consoleFunctionName() || $name === $config->webFunctionName()
                 || str_starts_with($name, $config->functionName() . '-queue-') || str_starts_with($name, $config->httpFunctionPrefix())
                 || $name === $config->tenantMediatorFunctionName(),
             // The Laravel scheduler rule, or a process app's schedule rule (ProcessSchedules, tagged arco:schedule):
             // remove deletes those only for a process app.
-            $type === 'events:rule' => $name === SchedulerRule::name($config) || ($config->isProcess() && ($tags[ProcessSchedules::TAG] ?? '') !== ''),
+            $type === 'events:rule' => $name === SchedulerRule::name($config) || $name === WarmRule::name($config) || ($config->isProcess() && ($tags[ProcessSchedules::TAG] ?? '') !== ''),
+            // Event web mode: the HTTP API (only Arco tags one for the environment) and the assets bucket, Arco's build
+            // output rather than user data (arco:managed=web-assets).
+            $type === 'apigateway:apis' => true,
+            $type === 's3' && ($tags['arco:managed'] ?? null) === AssetsBucket::MANAGED => true,
             $type === 'cloudformation:stack' => in_array($name, [ResourcesStack::name($config), $domainStack, TenantDomainStack::stackName($config)], true),
             $type === 'resource-groups:group' => $name === EnvironmentGroup::name($config),
             $type === 'iam:role' => $name === ExecutionRole::roleName($config) || $name === TenantMediator::roleName($config),

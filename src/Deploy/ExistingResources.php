@@ -52,6 +52,9 @@ final class ExistingResources
                     : $this->functionGone($resource['arn']),
                 'lambda:network-connector' => $this->connectorGone($resource['name']),
                 'events:rule' => $this->ruleGone($resource['name']),
+                // Event web mode: the HTTP API (by its id) and the assets bucket.
+                'apigateway:apis' => self::missing(fn () => Aws::call($this->aws->apiGatewayV2(), 'GetApi', ['ApiId' => $resource['name']]), ['NotFoundException']),
+                's3' => $this->bucketGone($resource['name']),
                 'resource-groups:group' => self::missing(fn () => Aws::call($this->aws->resourceGroups(), 'GetGroup', ['Group' => $resource['name']]), ['NotFoundException']),
                 'cloudformation:stack' => $this->stackGone($resource['arn']),
                 'ec2:vpc-endpoint' => $this->endpointGone($resource['name']),
@@ -74,6 +77,20 @@ final class ExistingResources
     private function functionGone(string $arn): bool
     {
         return self::missing(fn () => Aws::call($this->aws->lambda(), 'GetFunctionConfiguration', ['FunctionName' => $arn]), ['ResourceNotFoundException']);
+    }
+
+    /** HeadBucket answers a missing bucket with a bare 404 (no error code in the body). */
+    private function bucketGone(string $bucket): bool
+    {
+        try {
+            Aws::call($this->aws->s3(), 'HeadBucket', ['Bucket' => $bucket]);
+            return false;
+        } catch (AwsException $e) {
+            if ($e->getStatusCode() === 404) {
+                return true;
+            }
+            throw $e;
+        }
     }
 
     /** The ARN names the connector by its id (nc-...), which GetNetworkConnector accepts as the identifier. */

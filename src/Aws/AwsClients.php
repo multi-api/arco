@@ -3,6 +3,7 @@
 namespace Multiapi\Arco\Aws;
 
 use Aws\Acm\AcmClient;
+use Aws\ApiGatewayV2\ApiGatewayV2Client;
 use Aws\CloudFormation\CloudFormationClient;
 use Aws\CloudFront\CloudFrontClient;
 use Aws\CloudWatchLogs\CloudWatchLogsClient;
@@ -221,6 +222,8 @@ final class AwsClients
     /** CloudFront is a global service, signed for us-east-1. */
     public function cloudFront(): CloudFrontClient { return $this->sdk->createCloudFront(['region' => 'us-east-1']); }
     public function cloudFormation(): CloudFormationClient { return $this->sdk->createCloudFormation(); }
+    /** HTTP APIs: the front door of event web mode. */
+    public function apiGatewayV2(): ApiGatewayV2Client { return $this->sdk->createApiGatewayV2(); }
     public function sqs(): SqsClient { return $this->sdk->createSqs(); }
     public function dynamoDb(): DynamoDbClient { return $this->sdk->createDynamoDb(); }
     public function route53(): Route53Client { return $this->sdk->createRoute53(); }

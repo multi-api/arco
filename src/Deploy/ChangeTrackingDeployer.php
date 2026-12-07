@@ -73,11 +73,32 @@ final class ChangeTrackingDeployer implements Deployer
         $this->inner->prune($config, $prepared, $onStep);
     }
 
-    public function rollback(AppConfig $config, string $revisionId, ?string $consoleVersion = null, array $workerVersions = []): void
+    public function rollback(AppConfig $config, ?string $revisionId, ?string $consoleVersion = null, array $workerVersions = [], ?callable $onStep = null): void
     {
         $this->change();
-        $this->inner->rollback($config, $revisionId, $consoleVersion, $workerVersions);
-        $this->rolledBack = true;
+        $this->inner->rollback($config, $revisionId, $consoleVersion, $workerVersions, $onStep);
+        // Without a previous version (event mode's first deploy) nothing serves again: not a rollback.
+        if ($revisionId !== null) {
+            $this->rolledBack = true;
+        }
+    }
+
+    public function uploadAssets(AppConfig $config, ?ConsoleArtifacts $console, Closure $onStep): void
+    {
+        $this->change();
+        $this->inner->uploadAssets($config, $console, $onStep);
+    }
+
+    public function switchWeb(AppConfig $config, DeployResult $result, Closure $onStep): void
+    {
+        $this->change();
+        $this->inner->switchWeb($config, $result, $onStep);
+    }
+
+    public function warm(AppConfig $config, DeployResult $result, Closure $onStep): void
+    {
+        $this->change();
+        $this->inner->warm($config, $result, $onStep);
     }
 
     public function syncWorkers(AppConfig $config, array $workerVersions, Closure $onStep): void
@@ -103,10 +124,10 @@ final class ChangeTrackingDeployer implements Deployer
         return $this->inner->hasDomainResources($config);
     }
 
-    public function remove(AppConfig $config, ?callable $onStep = null, bool $waitInterfaces = true, bool $forceTenants = false): void
+    public function remove(AppConfig $config, ?callable $onStep = null, bool $waitInterfaces = true, bool $forceTenants = false, bool $eventWebSeen = false): void
     {
         $this->change();
-        $this->inner->remove($config, $onStep, $waitInterfaces, $forceTenants);
+        $this->inner->remove($config, $onStep, $waitInterfaces, $forceTenants, $eventWebSeen);
     }
 
     public function tenantDomainsStatus(AppConfig $config): ?array
@@ -178,5 +199,10 @@ final class ChangeTrackingDeployer implements Deployer
     public function httpStatus(AppConfig $config): array
     {
         return $this->inner->httpStatus($config);
+    }
+
+    public function webUrl(AppConfig $config): ?string
+    {
+        return $this->inner->webUrl($config);
     }
 }

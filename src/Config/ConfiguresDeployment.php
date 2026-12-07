@@ -4,7 +4,7 @@ namespace Multiapi\Arco\Config;
 
 trait ConfiguresDeployment
 {
-    /** @var array<string, string|int|bool|array<string, string|array<int|string, string>>> */
+    /** @var array<string, string|int|bool|array<string, string|int|false|array<int|string, string>>> */
     private array $settings = [];
     /** @var array<string, string> */
     private array $variables = [];
@@ -119,6 +119,24 @@ trait ConfiguresDeployment
         if ($memory !== null) {
             $this->settings['consoleMemory'] = $memory;
         }
+        return $this;
+    }
+
+    /**
+     * How the web function serves HTTP: 'function' (the default) or 'event' (an API Gateway HTTP API in front of an
+     * event-driven function). The other options apply to event mode; a key not given keeps the lower level's value.
+     *
+     * @param string $mode 'function' or 'event'
+     * @param int|null $memory MB of memory, 128 to 10240 (default 1024)
+     * @param int|false|null $warm minutes between warming invocations, 1 to 60 (default 5); false: no warming
+     * @param int|null $requestsPerProcess requests a PHP process serves before it restarts
+     */
+    public function web(string $mode, ?int $memory = null, int|false|null $warm = null, ?int $requestsPerProcess = null): static
+    {
+        $this->settings['web'] = array_filter(
+            ['mode' => $mode, 'memory' => $memory, 'warm' => $warm, 'requestsPerProcess' => $requestsPerProcess],
+            static fn (mixed $v): bool => $v !== null,
+        );
         return $this;
     }
 
@@ -348,7 +366,7 @@ trait ConfiguresDeployment
     /**
      * `tables` only when table() was called, so configurations without it keep their shape.
      *
-     * @return array{settings: array<string, string|int|bool|array<string, string|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>}
+     * @return array{settings: array<string, string|int|bool|array<string, string|int|false|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>}
      */
     protected function deploymentArray(): array
     {

@@ -48,12 +48,19 @@ final class CustomDomains
      * @param callable(string, array<string, string|int>): void $step
      * @param (callable(string, string): void)|null $onDistribution runs with the distribution id and domain once the
      *     stack is complete, before any DNS change: AwsDeployer locks the endpoint to the distribution there
-     * @param list<StackOrigin> $extraOrigins the origins of the HTTP functions served through the domain (DomainStack::httpOrigins())
-     * @param list<StackRoute> $extraRoutes their behaviors
+     * @param list<StackOrigin> $extraOrigins origins besides the default one: the HTTP functions served through the
+     *     domain (DomainStack::httpOrigins()), and in event web mode the assets bucket
+     * @param list<StackRoute> $extraRoutes their behaviors (event web mode: one per top-level entry of public/)
+     * @param StackOrigin|null $default the default origin; null for the Web Function at $endpointDomain
      * @return list<string> the domains now served
      */
-    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null, array $extraOrigins = [], array $extraRoutes = []): array
+    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null, array $extraOrigins = [], array $extraRoutes = [], ?StackOrigin $default = null): array
     {
+        // Refused before any AWS call: CloudFormation would only fail after the certificate wait.
+        $behaviors = count($extraRoutes) + count($cachedPaths);
+        if ($behaviors > DomainStack::MAX_BEHAVIORS) {
+            throw DeployException::make($default === null ? 'config.http_via_domain_too_many_routes' : 'deploy.web_assets_too_many_paths', ['count' => $behaviors, 'max' => DomainStack::MAX_BEHAVIORS]);
+        }
         $stackName = DomainStack::stackName($config);
         $stack = $this->stacks->describe($stackName);
         self::assertOwned($stack, $stackName, $config);
@@ -66,7 +73,7 @@ final class CustomDomains
         $certificate = $this->certificate($config, $step);
 
         $step('domains.step_distribution', ['stack' => $stackName]);
-        $template = DomainStack::template($config, $endpointDomain, $certificate, $cachedPaths, RevisionFactory::protectsEndpoint($config), $extraOrigins, $extraRoutes);
+        $template = DomainStack::template($config, $endpointDomain, $certificate, $cachedPaths, RevisionFactory::protectsEndpoint($config), $extraOrigins, $extraRoutes, $default);
         $outputs = $this->stacks->deploy($stackName, DomainStack::body($template), $tags);
         $distribution = $outputs['DistributionDomain'] ?? throw DeployException::make('domains.distribution_missing', ['stack' => $stackName, 'output' => 'DistributionDomain']);
         if ($onDistribution !== null) {

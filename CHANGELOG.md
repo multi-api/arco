@@ -3,6 +3,63 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.30.0
+
+Released 2026-12-07. Public suffix list `VERSION: 2026-12-07_07-21-30_UTC`. The real-AWS end-to-end run of event web
+mode with `domain()` passed on 2026-12-06 (`test_event_web_mode_with_domain`: the site through CloudFront, a `build/`
+file from the assets bucket, the API refusing a request without the origin header, the switch to function mode and
+back, and the removal); the base real-AWS suite was not run again. Event web mode without `domain()` and with `vpc()`
+has not been run on real AWS. Use `multiapi/arco-laravel` `^0.30`. See
+[Upgrading](docs/upgrading.md#upgrading-to-0300-event-web-mode-experimental).
+
+- **Added: event web mode (experimental).** `->web('event', memory: 1024, warm: 5, requestsPerProcess: null)` (app or
+  environment level, options merged per key; `web('function')` is the default) serves the environment's web from a
+  classic Lambda `<app>-<env>-web` (alias `live`) running Laravel through `multiapi/arco-laravel`'s HTTP loop, behind
+  an API Gateway HTTP API `<app>-<env>` (payload 2.0, route and stage `$default`, throttled by `rateLimit()`), warmed
+  by the EventBridge rule `arco-<app>-<env>-web-warm` (input `{"arco":"warm"}`). There is no Web Function in that mode.
+  `timeout()` is 3 to 29 seconds (28 by default), `maxInstances()` is the reserved concurrency and `concurrency()` is
+  ignored. With `domain()`, CloudFront's origin is the API, which answers only requests carrying the secret
+  `x-arco-origin` header (`403` with `x-arco-web: origin-denied` otherwise), the app sees the viewer's host and IP
+  (`CloudFront-Viewer-Address`), and `public/` is uploaded to the private bucket `<app>-<env>-assets-<account>` (tag
+  `arco:managed=web-assets`, read through an S3 origin access control, one cache behavior per top-level entry). A
+  deploy invokes the new version with `GET /.arco-http-check` before `live` moves and verifies `/up` through the API;
+  a failed verification moves `live` back. Switching an environment between modes is a deploy, without downtime when
+  it has `domain()`. `arco remove` deletes the function, the API, the rule and the assets bucket. See
+  [Event web mode](docs/configuration.md#event-web-mode).
+- **Added: `settings.web` in the config layer** (`{"mode", "memory", "warm", "requestsPerProcess"}`), merged per key;
+  a different value is a `config.layer_conflict` of kind `setting` named `web.<key>`. `arco.json` refuses it.
+- **Added: `web` in `--json`.** `deploy --json` results carry `web` after `http`: `{mode, function, url}` (the API URL
+  in event mode, the endpoint URL in function mode); `remove --json` and refused results carry `"web": null`.
+  `info --json` and `info --resources --json` carry `web`: `{mode, function, url, memory, timeout, warm,
+  requestsPerProcess}` (the event options `null` in function mode), and `endpoint_auth` is `NONE` in event mode.
+  `info --resources` lists the HTTP API as type `apigateway:apis`, and the rule and the assets bucket.
+- **Added: keys.** Validation: `config.web_mode_invalid`, `config.web_memory`, `config.web_warm`,
+  `config.web_requests_per_process`, `config.web_event_timeout`, `config.web_event_auth`,
+  `config.web_event_tenant_domains`, `config.web_event_http_via_domain`, `config.web_event_requires_laravel`, `config.web_event_name_collision` and the
+  warning `config.web_event_ignored`. Deploy steps: `deploy.step_web_function`, `deploy.step_web_assets`,
+  `deploy.step_web_gateway`, `deploy.step_web_warm`, `deploy.step_web_switch`, `deploy.success_web_event`. Deploy
+  errors: `deploy.web_check_failed`, `deploy.web_check_failed_first`, `deploy.web_package_too_large`,
+  `deploy.web_name_taken`, `deploy.web_missing`, `deploy.web_update_failed`, `deploy.web_assets_not_owned`,
+  `deploy.web_assets_remove_stuck`, `deploy.web_assets_too_many_paths`, `deploy.web_switch_domain_left`. Deploy
+  warnings: `deploy.web_warm_failed`, `deploy.web_api_removed`, `deploy.web_undo_failed`,
+  `deploy.web_assets_prune_failed`, `deploy.web_url_changed`, `deploy.web_switch_failed`, `deploy.web_switch_kept`,
+  `deploy.web_switch_skipped`, `deploy.web_switch_unchecked`, `deploy.web_switch_stack_unreadable`. Remove:
+  `remove.step_web`, `remove.web_assets_not_owned`, `remove.web_assets_remove_stuck`.
+  Info: `info.web`, `info.web_event`, `info.web_warm_every`, `info.web_warm_off`.
+- **Added: `multiapi/arco-laravel`** HTTP loop pieces for event mode: a trusted-proxy mode of the request translator,
+  gzip of text bodies over 1 KB, the request attribute `arco.request_context` (the event's `requestContext`), a
+  warning log line when response headers pass 9.5 KB (`headers_too_large`), and the files of `public/` served by the
+  loop itself (what serves them when there is no CloudFront).
+- **Added: documentation** [Migrating from Bref](docs/migrating-from-bref.md): mapping `serverless.yml` to
+  `arco.php`, keeping the data, testing, and the domain cutover.
+- **Changed:** every verified function-mode deploy reads `lambda:GetFunctionConfiguration` on `<app>-<env>-web` to
+  finish a switch back from event mode; `AccessDenied` means "nothing to clean up", so no permission is required.
+  `arco info --resources` in function mode reads the Web Function endpoint (`lambda:GetWebFunctionEndpoint`) for the
+  `web` URL.
+- **Fixed:** an HTTP function (`http()`) answer over Lambda's 6 MB limit is now a `500` with the header
+  `x-arco-error: response-too-large` and a `{"arco":"error","type":"response_too_large"}` log line, instead of an
+  opaque Lambda error.
+
 ## 0.29.0
 
 Released 2026-12-05. Public suffix list `VERSION: 2026-12-05_07-17-00_UTC`. The real-AWS end-to-end run passed for the base suite (0.27.0) and a

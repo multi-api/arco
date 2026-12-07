@@ -23,6 +23,7 @@ final class OwnershipGuard
     public const CONSOLE_MARKER = 'Arco console function';
     public const WORKER_MARKER = 'Arco worker for queue';
     public const HTTP_MARKER = 'Arco HTTP function';
+    public const WEB_MARKER = EventWebFunction::MARKER;
     public const RULE_MARKER = 'Arco: schedule:run';
     private const DENIED = ['AccessDenied', 'AccessDeniedException'];
 
@@ -117,9 +118,10 @@ final class OwnershipGuard
     /**
      * The scheduler rule; null when it does not exist. When EventBridge refuses to describe it, the
      * resource is unreadable (events:DescribeRule): callers that will not change the rule drop it
-     * (isUndescribed()), the others refuse.
+     * (isUndescribed()), the others refuse. $marker: the start of the description Arco writes (the warm-up rule's
+     * for event web mode).
      */
-    public function schedulerRule(string $name): ?NamedResource
+    public function schedulerRule(string $name, string $marker = self::RULE_MARKER): ?NamedResource
     {
         $events = $this->aws->eventBridge();
         try {
@@ -137,7 +139,7 @@ final class OwnershipGuard
         } catch (AwsException $e) {
             return self::unreadable(NamedResource::RULE, $name, $arn, 'events:ListTagsForResource', $e);
         }
-        return new NamedResource(NamedResource::RULE, $name, $arn, $tags, str_starts_with($description, self::RULE_MARKER));
+        return new NamedResource(NamedResource::RULE, $name, $arn, $tags, str_starts_with($description, $marker));
     }
 
     /**

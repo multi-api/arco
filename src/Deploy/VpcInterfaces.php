@@ -25,10 +25,11 @@ final class VpcInterfaces
     ) {
     }
 
-    /** The environment's console, workers and HTTP functions, as the summary of a step or warning. */
+    /** The environment's console, workers and HTTP functions (and event mode's web function), as the summary of a step or warning. */
     public static function functions(AppConfig $config): string
     {
-        return $config->consoleFunctionName() . ', ' . $config->functionName() . '-queue-*, ' . $config->httpFunctionPrefix() . '*';
+        return $config->consoleFunctionName() . ', ' . $config->functionName() . '-queue-*, ' . $config->httpFunctionPrefix() . '*'
+            . ($config->web->isEvent() ? ', ' . $config->webFunctionName() : '');
     }
 
     /**
@@ -81,6 +82,8 @@ final class VpcInterfaces
                     'AWS Lambda VPC ENI-' . $config->consoleFunctionName() . '*',
                     'AWS Lambda VPC ENI-' . $config->functionName() . '-queue-*',
                     'AWS Lambda VPC ENI-' . $config->httpFunctionPrefix() . '*',
+                    // Event web mode: the web function is a classic function in the VPC too.
+                    ...($config->web->isEvent() ? ['AWS Lambda VPC ENI-' . $config->webFunctionName() . '*'] : []),
                 ]]],
                 ...($token === null ? [] : ['NextToken' => $token]),
             ]);
@@ -137,7 +140,7 @@ final class VpcInterfaces
     }
 
     /**
-     * The VPC settings of every function version in the region that is not this environment's console, worker or HTTP function.
+     * The VPC settings of every function version in the region that is not this environment's console, worker, HTTP function or event mode web function.
      *
      * @return list<array{subnets: list<string>, groups: list<string>}>
      */
@@ -146,13 +149,14 @@ final class VpcInterfaces
         $console = $config->consoleFunctionName();
         $workers = $config->functionName() . '-queue-';
         $http = $config->httpFunctionPrefix();
+        $web = $config->web->isEvent() ? $config->webFunctionName() : null;
         $others = [];
         $marker = null;
         do {
             $page = $this->lambda->listFunctions(['FunctionVersion' => 'ALL', ...($marker === null ? [] : ['Marker' => $marker])]);
             foreach (Aws::maps($page['Functions'] ?? []) as $function) {
                 $name = (string) Aws::string($function['FunctionName'] ?? null);
-                if ($name === $console || str_starts_with($name, $workers) || str_starts_with($name, $http)) {
+                if ($name === $console || str_starts_with($name, $workers) || str_starts_with($name, $http) || $name === $web) {
                     continue;
                 }
                 $vpc = is_array($function['VpcConfig'] ?? null) ? $function['VpcConfig'] : [];

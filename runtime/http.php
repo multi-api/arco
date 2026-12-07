@@ -1,9 +1,10 @@
 <?php declare(strict_types=1);
 
-// Arco HTTP runtime: entrypoint of an http() function (<app>-<env>-http-<name>), started by /var/task/bootstrap
-// when ARCO_HTTP_FUNCTION is set. Prepares the environment exactly like runtime/console.php (Preparation: variable
-// bundle, secrets, storage, phpIni), then becomes `php runtime/http-loop.php`, which boots Laravel once in web mode
-// and serves every Function URL event through the Runtime API.
+// Arco HTTP runtime: entrypoint of an http() function (<app>-<env>-http-<name>) and of the web function of event
+// web mode (<app>-<env>-web), started by /var/task/bootstrap when ARCO_HTTP_FUNCTION or ARCO_WEB_MODE=event is set.
+// Prepares the environment exactly like runtime/console.php (Preparation: variable bundle, secrets, storage,
+// phpIni), then becomes `php runtime/http-loop.php`, which boots Laravel once in web mode and serves every Function
+// URL or API Gateway event through the Runtime API.
 
 use Multiapi\Arco\ConsoleRuntime\Launcher;
 use Multiapi\Arco\ConsoleRuntime\Preparation;
@@ -35,7 +36,7 @@ try {
     if (! chdir("$root/app")) {
         throw new \RuntimeException("Cannot enter $root/app.");
     }
-    $log(['arco' => 'http_ready', 'function' => $env['ARCO_HTTP_FUNCTION'] ?? null, 'secrets' => $secrets, 'variables' => $variables]);
+    $log(['arco' => 'http_ready', 'function' => $env['ARCO_HTTP_FUNCTION'] ?? null, 'mode' => ($env['ARCO_WEB_MODE'] ?? null) === 'event' ? 'event' : 'http', 'secrets' => $secrets, 'variables' => $variables]);
 } catch (\Throwable $e) {
     $log(['arco' => 'fatal', 'error' => $e->getMessage()]);
     $api->initError('Arco.HttpInit', $e->getMessage());

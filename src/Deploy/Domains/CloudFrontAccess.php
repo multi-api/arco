@@ -317,7 +317,8 @@ final class CloudFrontAccess
         }
     }
 
-    private function waitDeployed(string $distributionId): void
+    /** Waits until the distribution's last change is deployed to every edge location (Status Deployed). */
+    public function waitDeployed(string $distributionId): void
     {
         for ($waited = 0; ; $waited += self::POLL) {
             $distribution = Aws::map(Aws::call($this->cloudFront, 'GetDistribution', ['Id' => $distributionId])['Distribution'] ?? null);

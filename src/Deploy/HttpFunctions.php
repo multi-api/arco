@@ -33,12 +33,12 @@ final class HttpFunctions
     public const SID_CLOUDFRONT_URL = 'ArcoHttpCloudFrontUrl';
     public const SID_CLOUDFRONT_INVOKE = 'ArcoHttpCloudFrontInvoke';
     public const SID_CLOUDFRONT_PREFIX = 'ArcoHttpCloudFront';
-    private const CHECK_PATH = '/.arco-http-check';
     private const CHECK_TRIES = 10;
     private const CHECK_PAUSE_SECONDS = 3;
     private const CHECK_TIMEOUT_SECONDS = 10;
 
     private readonly LambdaFunction $function;
+    private readonly LambdaChecks $checks;
 
     /** @var array<string, true> public functions whose URL activate() found AWS_IAM (they were served through the domain) */
     private array $wasIam = [];
@@ -46,6 +46,7 @@ final class HttpFunctions
     public function __construct(private readonly LambdaClient $lambda, private readonly Sleeper $sleeper, private readonly ResourceGroupsTaggingAPIClient $tagging, private readonly ClientInterface $http, private readonly ?EndpointSigner $signer = null)
     {
         $this->function = new LambdaFunction($lambda, $sleeper, 'deploy.http_missing', 'deploy.http_update_failed');
+        $this->checks = new LambdaChecks($lambda, $sleeper);
     }
 
     public function function(): LambdaFunction
@@ -131,7 +132,7 @@ final class HttpFunctions
         $moved = false;
         $url = null;
         try {
-            $error = $this->precheck($name, $version);
+            $error = $this->checks->precheck($name, $version);
             if ($error === null) {
                 if ($viaDomain) {
                     // A version that trusts CloudFront (ARCO_HTTP_BEHIND_CLOUDFRONT) must never serve a public URL: an existing
@@ -204,7 +205,7 @@ final class HttpFunctions
         }
 
         try {
-            $this->concurrency($name, $http);
+            $this->checks->concurrency($name, $http->maxInstances);
         } catch (AwsException $e) {
             // The check passed: the function is live and its URL works, so this is only a warning.
             $onStep('deploy.http_concurrency_failed', ['name' => $http->name, 'function' => $name, 'error' => Aws::string($e->getAwsErrorMessage()) ?? $e->getMessage()]);
@@ -228,51 +229,6 @@ final class HttpFunctions
             return $e;
         }
         return null;
-    }
-
-    /**
-     * Invokes the version itself (not the alias, not the URL) with the check event and passes only on the
-     * runtime's 404 + x-arco-http: not-served and no function error. The invoke waits for the version's
-     * initialisation; only a version still being made ready, or throttling, is retried.
-     *
-     * @return string|null why it failed, null when it passed
-     */
-    private function precheck(string $function, string $version): ?string
-    {
-        $event = json_encode([
-            'version' => '2.0',
-            'rawPath' => self::CHECK_PATH,
-            'rawQueryString' => '',
-            'headers' => ['host' => 'arco-http-check.invalid'],
-            'requestContext' => [
-                'domainName' => 'arco-http-check.invalid',
-                'http' => ['method' => 'GET', 'path' => self::CHECK_PATH, 'sourceIp' => '127.0.0.1'],
-            ],
-            'isBase64Encoded' => false,
-        ], JSON_THROW_ON_ERROR);
-        for ($try = 1; ; $try++) {
-            try {
-                $result = $this->lambda->invoke(['FunctionName' => $function, 'Qualifier' => $version, 'InvocationType' => 'RequestResponse', 'Payload' => $event]);
-            } catch (LambdaException $e) {
-                if ($try < self::CHECK_TRIES && in_array($e->getAwsErrorCode(), ['ResourceNotReadyException', 'TooManyRequestsException'], true)) {
-                    $this->sleeper->sleep(self::CHECK_PAUSE_SECONDS);
-                    continue;
-                }
-                throw $e;
-            }
-            $body = $result['Payload'] ?? '';
-            $payload = json_decode(is_string($body) || $body instanceof \Stringable ? (string) $body : '', true);
-            $payload = is_array($payload) ? $payload : [];
-            $functionError = Aws::string($result['FunctionError'] ?? null);
-            if ($functionError !== null) {
-                return $functionError . ': ' . (Aws::string($payload['errorMessage'] ?? null) ?? 'the function failed');
-            }
-            $headers = is_array($payload['headers'] ?? null) ? $payload['headers'] : [];
-            if (($payload['statusCode'] ?? null) === 404 && ($headers['x-arco-http'] ?? null) === 'not-served') {
-                return null;
-            }
-            return 'HTTP ' . (is_int($payload['statusCode'] ?? null) ? $payload['statusCode'] : 'none');
-        }
     }
 
     /** Whether the last activate() of this (via: 'url') function found its URL AWS_IAM, that is, it was served through the domain. */
@@ -519,7 +475,7 @@ final class HttpFunctions
         for ($try = 1; $try <= self::CHECK_TRIES; $try++) {
             try {
                 $options = ['http_errors' => false, 'allow_redirects' => false, 'timeout' => self::CHECK_TIMEOUT_SECONDS];
-                $target = $url . ltrim(self::CHECK_PATH, '/');
+                $target = $url . ltrim(LambdaChecks::CHECK_PATH, '/');
                 $response = $signed === false || $this->signer === null
                     ? $this->http->request('GET', $target, $options)
                     : $this->http->send($this->signer->sign(new Request('GET', $target), $this->lambda->getRegion()), $options);
@@ -535,19 +491,6 @@ final class HttpFunctions
             }
         }
         return $error;
-    }
-
-    /** Reserved concurrency from maxInstances; a limit removed from arco.php is lifted, and no write is made when none is set. */
-    private function concurrency(string $function, HttpConfig $http): void
-    {
-        if ($http->maxInstances !== null) {
-            Aws::call($this->lambda, 'PutFunctionConcurrency', ['FunctionName' => $function, 'ReservedConcurrentExecutions' => $http->maxInstances]);
-            return;
-        }
-        $current = Aws::call($this->lambda, 'GetFunctionConcurrency', ['FunctionName' => $function]);
-        if (isset($current['ReservedConcurrentExecutions'])) {
-            Aws::call($this->lambda, 'DeleteFunctionConcurrency', ['FunctionName' => $function]);
-        }
     }
 
     /**

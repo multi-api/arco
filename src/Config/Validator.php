@@ -206,6 +206,10 @@ final class Validator
         } elseif (strlen($config->consoleFunctionName()) > 64) {
             $result->error('validation.console_function_name_length', ['name' => $config->consoleFunctionName()]);
         }
+        // Always longer than the function name, which is reported above when it is already too long.
+        if ($config->web->isEvent() && strlen($config->functionName()) <= 64 && strlen($config->webFunctionName()) > 64) {
+            $result->error('validation.function_name_length', ['name' => $config->webFunctionName()]);
+        }
         if ($config->region === null) {
             $result->error('validation.region_missing');
         } elseif (! in_array($config->region, Arco::REGIONS, true)) {
@@ -264,6 +268,7 @@ final class Validator
         self::validateDomains($config, $result);
         self::validateQueues($config, $result);
         self::validateHttp($config, $result);
+        self::validateWeb($config, $result);
         self::validateStorage($config, $result);
         foreach ($config->isProcess() ? [] : [$config->cacheTable, $config->failedJobsTable] as $table) {
             if ($table?->existing !== null && ! TableConfig::isTableName($table->existing)) {
@@ -537,6 +542,51 @@ final class Validator
         $error = $value === null ? null : self::settingError($setting, $value);
         if ($error !== null) {
             $result->error($error['key'], $error['params']);
+        }
+    }
+
+    private static function validateWeb(AppConfig $config, ValidationResult $result): void
+    {
+        $web = $config->web;
+        if (! in_array($web->mode, [WebConfig::FUNCTION, WebConfig::EVENT], true)) {
+            $result->error('config.web_mode_invalid', ['mode' => $web->mode]);
+            return;
+        }
+        if (! $web->isEvent()) {
+            return;
+        }
+        if ($config->isProcess()) {
+            $result->error('config.web_event_requires_laravel');
+            return;
+        }
+        if ($web->memory < 128 || $web->memory > 10240) {
+            $result->error('config.web_memory', ['memory' => $web->memory]);
+        }
+        if ($web->warm !== false && ($web->warm < 1 || $web->warm > 60)) {
+            $result->error('config.web_warm', ['warm' => $web->warm]);
+        }
+        if ($web->requestsPerProcess !== null && $web->requestsPerProcess < 1) {
+            $result->error('config.web_requests_per_process', ['value' => $web->requestsPerProcess]);
+        }
+        // API Gateway cuts an integration at 30 seconds: the function needs to answer before that.
+        if ($config->timeout > 29) {
+            $result->error('config.web_event_timeout', ['timeout' => $config->timeout, 'max' => 29]);
+        }
+        if ($config->auth === 'iam') {
+            $result->error('config.web_event_auth');
+        }
+        if ($config->tenantDomainTarget !== null) {
+            $result->error('config.web_event_tenant_domains');
+        }
+        foreach ($config->httpViaDomain() as $http) {
+            $result->error('config.web_event_http_via_domain', ['name' => $http->name]);
+        }
+        if ($config->concurrency !== null) {
+            $result->warning('config.web_event_ignored', ['setting' => 'concurrency']);
+        }
+        // <app>-<environment>-web is also the function of an environment named <environment>-web.
+        if (in_array($config->environment . '-web', $config->declaredEnvironments, true)) {
+            $result->error('config.web_event_name_collision', ['function' => $config->webFunctionName(), 'environment' => $config->environment . '-web']);
         }
     }
 

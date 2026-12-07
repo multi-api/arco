@@ -58,6 +58,9 @@ vendor/bin/arco deploy --env=production
 - **HTTP functions.** `->http('reports', routes: ['/api/v1/usage'])` deploys a plain Lambda with its own public
   Function URL that runs your Laravel app and serves only the routes you list, for endpoints that do not need the
   Web Function ([HTTP functions](docs/configuration.md#http-functions)).
+- **Event web mode** (experimental, Laravel apps only): `->web('event')` serves the web from a classic Lambda
+  behind an API Gateway HTTP API, kept warm by a scheduled ping, as Bref apps do; `domain()` keeps working
+  ([Event web mode](docs/configuration.md#event-web-mode), [Migrating from Bref](docs/migrating-from-bref.md)).
 - **Tenant domains** (experimental, Laravel apps only): `tenantDomains('routing.example.com')` lets your app add
   its customers' own subdomains at runtime, with managed certificates
   ([Tenant domain routing](docs/configuration.md#tenant-domain-routing)).
@@ -124,6 +127,7 @@ The main options:
 | `permissions([...])` | — | Extra IAM statements for the function's role |
 | `domain(...)` / `dns(...)` | — | Custom domains and where their DNS zone is |
 | `http(name, routes:, timeout:, memory:, maxInstances:, via:)` | — | A plain Lambda with a public Function URL that serves only the listed routes of the app; `via: 'domain'` serves it through `domain()` instead; Laravel apps only (needs `multiapi/arco-laravel` `^0.27`, `^0.29` for `via: 'domain'`) |
+| `web('event', memory:, warm:, requestsPerProcess:)` | `function` | Experimental: serve the web from a classic Lambda behind an API Gateway HTTP API, kept warm by a scheduled ping, instead of a Web Function; `domain()` keeps working, `public/` goes to S3; Laravel apps only (needs `multiapi/arco-laravel` `^0.30`). See [Event web mode](docs/configuration.md#event-web-mode) and [Migrating from Bref](docs/migrating-from-bref.md) |
 | `tenantDomains(target:)` | — | Experimental: the hostname customers point their own domains at; the app adds them at runtime (needs `domain()`; `arco.php` only) |
 | `profile()` / `account()` | — | AWS profile for the environment (without it, the first deploy asks and remembers the answer in `.arco/local.php`), and an account lock so a wrong profile can't deploy (offered after the first deploy) |
 | `auth('public'\|'iam')` | `public` | `iam` requires signed requests |
@@ -183,6 +187,7 @@ Messages are in English or Spanish (`--lang=es` or `ARCO_LANG=es`).
 - [Getting started](docs/getting-started.md)
 - [Configuration reference](docs/configuration.md)
 - [Config layer](docs/config-layer.md)
+- [Migrating from Bref](docs/migrating-from-bref.md): Serverless Framework and Bref to `arco.php`, keeping the data, moving the domain
 - [Upgrading](docs/upgrading.md): every breaking change per version, and what 1.x keeps stable
 - [Try it locally with Floci](docs/local-floci.md)
 - [Telemetry](docs/telemetry.md): what the anonymous invocation count sends, and how to turn it off

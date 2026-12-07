@@ -2,7 +2,10 @@
 
 namespace Multiapi\Arco\Deploy;
 
-/** A deploy whose code is in place (web revision without traffic, console version published). */
+/**
+ * A deploy whose code is in place (web revision without traffic, console version published). In event web mode
+ * $revisionId is the web function's published version and $previousRevisionId the one its live alias served.
+ */
 final readonly class PreparedDeploy
 {
     public function __construct(
@@ -34,6 +37,19 @@ final readonly class PreparedDeploy
         public ?string $variablesKey = null,
         /** @var array<string, array{version: string, previous: ?string}> HTTP function version published for each http() entry, and the one its live alias pointed to before */
         public array $httpVersions = [],
+        /** event mode with domain(): the origin secret the web function checks. Never printed. */
+        public ?string $originSecret = null,
     ) {
+    }
+
+    /** @return array<string, mixed> the properties, with the origin secret masked */
+    public function __debugInfo(): array
+    {
+        /** @var array<string, mixed> $properties */
+        $properties = get_object_vars($this);
+        if ($this->originSecret !== null) {
+            $properties['originSecret'] = '(hidden)';
+        }
+        return $properties;
     }
 }

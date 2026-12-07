@@ -18,6 +18,7 @@ final class ConfigResolver
         'kmsKey' => null,
         'permissionsBoundary' => null,
         'vpc' => null,
+        'web' => null,
         'profile' => null,
         'account' => null,
         'dns' => null,
@@ -145,6 +146,9 @@ final class ConfigResolver
         };
         foreach ($cloudSettings as $key => $value) {
             $key = (string) $key;
+            if ($key === 'web') {
+                continue; // merged per key below (web())
+            }
             $declared = array_key_exists($key, $env['settings']) ? [$env['settings'][$key]]
                 : (array_key_exists($key, $appSettings) ? [$appSettings[$key]] : []);
             if ($declared !== [] && ! self::sameValue($declared[0], $value)) {
@@ -259,6 +263,7 @@ final class ConfigResolver
         $logRetention = $setting('logRetention');
         $permissionsBoundary = $setting('permissionsBoundary');
         $vpc = self::vpc($setting('vpc'));
+        $web = self::web($env['settings']['web'] ?? null, $appSettings['web'] ?? null, $cloudSettings['web'] ?? null, $sources, $conflicts);
         $bundleVariables = $setting('bundleVariables') === true;
         $accessLog = $setting('accessLog') === true;
         // On unless the setting is false or the shell running the CLI says otherwise (ARCO_TELEMETRY_DISABLE=1).
@@ -289,12 +294,17 @@ final class ConfigResolver
             throw new LayerConflicts($errors);
         }
 
+        $timeout = self::nullableInt($setting('timeout')) ?? 0;
+        if ($web->isEvent() && $sources['timeout'] === 'default') {
+            $timeout = 28; // API Gateway's integration limit is 30 s; the source stays default
+        }
+
         $config = new AppConfig(
             app: $name,
             environment: $environment,
             region: $region,
             concurrency: self::nullableInt($setting('concurrency')),
-            timeout: self::nullableInt($setting('timeout')) ?? 0,
+            timeout: $timeout,
             maxInstances: self::nullableInt($setting('maxInstances')),
             rateLimit: self::nullableInt($setting('rateLimit')),
             auth: self::nullableString($setting('auth')) ?? '',
@@ -337,9 +347,54 @@ final class ConfigResolver
             schedules: $schedules,
             tenantDomainTarget: $tenantDomainTarget,
             http: $http,
+            web: $web,
+            declaredEnvironments: is_array($raw['environments'] ?? null) ? array_map('strval', array_keys($raw['environments'])) : [],
         );
 
         return $config;
+    }
+
+    /**
+     * web() per key: environment over app over config layer over WebConfig's default. A key the layer sets to a
+     * value other than arco.php's is a conflict.
+     *
+     * @param array<string, string> $sources
+     * @param array<string, list<array{key: string, params: array<string, string>}>> $conflicts
+     */
+    private static function web(mixed $env, mixed $app, mixed $cloud, array &$sources, array &$conflicts): WebConfig
+    {
+        $levels = [['environment', is_array($env) ? $env : []], ['app', is_array($app) ? $app : []], ['cloud', is_array($cloud) ? $cloud : []]];
+        $values = [];
+        foreach (['mode', 'memory', 'warm', 'requestsPerProcess'] as $key) {
+            $declared = null;
+            foreach ($levels as [$level, $settings]) {
+                if (! array_key_exists($key, $settings)) {
+                    continue;
+                }
+                if ($level === 'cloud') {
+                    if ($declared !== null && ! self::sameValue($declared, $settings[$key])) {
+                        $conflicts['setting'][] = self::conflict('setting', "web.$key");
+                    }
+                } elseif ($declared === null) {
+                    $declared = $settings[$key];
+                }
+                if (! array_key_exists($key, $values)) {
+                    $values[$key] = $settings[$key];
+                    if ($key === 'mode') {
+                        $sources['web'] = $level;
+                    }
+                }
+            }
+        }
+        $sources['web'] ??= 'default';
+        $defaults = new WebConfig();
+
+        return new WebConfig(
+            mode: self::nullableString($values['mode'] ?? null) ?? $defaults->mode,
+            memory: self::nullableInt($values['memory'] ?? null) ?? $defaults->memory,
+            warm: ($values['warm'] ?? null) === false ? false : (self::nullableInt($values['warm'] ?? null) ?? $defaults->warm),
+            requestsPerProcess: self::nullableInt($values['requestsPerProcess'] ?? null),
+        );
     }
 
     /** The vpc() setting as stored by ConfiguresDeployment::vpc(); false or unset: no VPC. */

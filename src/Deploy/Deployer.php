@@ -50,6 +50,18 @@ interface Deployer
     public function prepare(AppConfig $config, Package $package, ?ConsoleArtifacts $console, array $variables, ?callable $onStep = null): PreparedDeploy;
 
     /**
+     * Event web mode with domain(), after prepare() and before the deploy commands and release(): makes sure the
+     * environment's assets bucket exists (AssetsBucket) and uploads the public/ files of the console package to it
+     * (step deploy.step_web_assets), so pages of the new version never reference files that are not there yet.
+     * attachDomains() routes them and prune() deletes the files neither this deploy nor the one before uses. Any
+     * other deploy: no change.
+     *
+     * @param Closure(string, array<string, string|int>): void $onStep
+     * @throws DeployException deploy.web_assets_not_owned, deploy.web_assets_too_many_paths
+     */
+    public function uploadAssets(AppConfig $config, ?ConsoleArtifacts $console, Closure $onStep): void;
+
+    /**
      * Moves traffic to the prepared revision. The console's live alias is left alone until the
      * revision is verified (activateConsole()), and nothing is pruned (prune()).
      *
@@ -71,11 +83,15 @@ interface Deployer
     /**
      * Sends traffic back to $revisionId and, when given, the console's live alias back to $consoleVersion
      * and each worker's live alias back to its version in $workerVersions (queue name => version), so an
-     * event source mapping never feeds a version that is not live.
+     * event source mapping never feeds a version that is not live. In event web mode $revisionId is the web
+     * function's version; null (its first deploy: no version to go back to) deletes the HTTP API this deploy
+     * created (step deploy.web_api_removed, only when it was deleted) and leaves the function. In function mode null
+     * changes nothing.
      *
      * @param array<string, string> $workerVersions
+     * @param (callable(string, array<string, string|int>): void)|null $onStep
      */
-    public function rollback(AppConfig $config, string $revisionId, ?string $consoleVersion = null, array $workerVersions = []): void;
+    public function rollback(AppConfig $config, ?string $revisionId, ?string $consoleVersion = null, array $workerVersions = [], ?callable $onStep = null): void;
 
     /**
      * Once the deploy is verified: points each queue worker's live alias at the version this deploy
@@ -112,6 +128,28 @@ interface Deployer
      */
     public function attachDomains(AppConfig $config, DeployResult $result, array $cachedPaths, ?callable $onStep = null, string $healthPath = '/up'): DeployResult;
 
+    /**
+     * Event web mode, once the deploy is verified: puts the warm-up rule on the web function's live alias (step
+     * deploy.step_web_warm), or deletes it with web(warm: false). Function mode: no change. The caller turns a
+     * failure into the warning deploy.web_warm_failed.
+     *
+     * @param Closure(string, array<string, string|int>): void $onStep
+     */
+    public function warm(AppConfig $config, DeployResult $result, Closure $onStep): void;
+
+    /**
+     * Once the deploy is verified and its domains attached: finishes a switch of web mode by deleting what the other
+     * mode left, and only what is this environment's. Event mode: the Web Function <app>-<env> (after the distribution
+     * is Deployed on the HTTP API and CloudFront's statement is revoked). Function mode: the warm-up rule, the HTTP
+     * API, the assets bucket and the web function <app>-<env>-web (after the distribution is Deployed on the Web
+     * Function). Step deploy.step_web_switch; without domain() the address changes (warning deploy.web_url_changed);
+     * while a domain stack left from domain() still serves the old mode, it is kept (warning deploy.web_switch_kept).
+     * No switch: no change. The caller turns a failure into the warning deploy.web_switch_failed.
+     *
+     * @param Closure(string, array<string, string|int>): void $onStep
+     */
+    public function switchWeb(AppConfig $config, DeployResult $result, Closure $onStep): void;
+
     /** Whether custom-domain resources (the CloudFront stack, a managed certificate) exist for the environment. */
     public function hasDomainResources(AppConfig $config): bool;
 
@@ -127,8 +165,10 @@ interface Deployer
      *
      * @param (callable(string, array<string, string|int>): void)|null $onStep
      * @param bool $forceTenants the user explicitly authorized deleting the customer domains of the environment
+     * @param bool $eventWebSeen event web mode's API, rule or bucket are listed by tag although arco.php says function
+     *     mode and the event web function is gone (a remove of them stopped half way): they are removed too
      */
-    public function remove(AppConfig $config, ?callable $onStep = null, bool $waitInterfaces = true, bool $forceTenants = false): void;
+    public function remove(AppConfig $config, ?callable $onStep = null, bool $waitInterfaces = true, bool $forceTenants = false, bool $eventWebSeen = false): void;
 
     /**
      * The tenant domains of the environment (arco info): null without an owned tenant stack, or when it cannot be
@@ -139,7 +179,19 @@ interface Deployer
      */
     public function tenantDomainsStatus(AppConfig $config): ?array;
 
+    /**
+     * Event web mode: the status of the classic web function <app>-<env>-web (state, live version) with its HTTP
+     * API's host as the domain; null when the function does not exist. Function mode: the Web Function's.
+     */
     public function describe(AppConfig $config): ?AppStatus;
+
+    /**
+     * The URL that serves the web: the HTTP API's in event web mode, the Web Function's endpoint otherwise; null when
+     * there is none (`arco info --resources --json` `web.url`, read without the rest of the status).
+     *
+     * @throws \Aws\Exception\AwsException a refused or failed lookup
+     */
+    public function webUrl(AppConfig $config): ?string;
 
     /** Whether the environment's console function exists in AWS. */
     public function consoleExists(AppConfig $config): bool;

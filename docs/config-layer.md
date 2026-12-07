@@ -92,6 +92,7 @@ Each key has the type the `arco.php` method stores:
 | `cache`, `failedJobsTable` | `true`, `false` or `{"existing": "<table>"}` |
 | `tenantDomainTarget` | string: the hostname `tenantDomains()` stores (see below) |
 | `vpc` | `false` or `{"subnets": [...], "securityGroups": [...], "endpoints": [...]}`, as `vpc()` stores it (`endpoints` a list of services, or `service => id`) |
+| `web` | `{"mode": "event", "memory": 1024, "warm": 5, "requestsPerProcess": 250}`, as `web()` stores it: `mode` a string, `memory` and `requestsPerProcess` integers, `warm` an integer or `false`; every key optional (see below) |
 
 `tenantDomainTarget` is the one setting that is valid in a layer and not in `arco.json`: it is what
 `tenantDomains('routing.example.com')` stores, so a layer can turn on [tenant domain
@@ -104,6 +105,15 @@ The key is refused with `config.layer_invalid` on an older Arco (it does not kno
 app's Arco version. Process (Go) apps cannot use tenant domains in v1: the key in `arco.json` itself is
 `config.json_invalid` (unknown key), and one in a layer over a process app is `validation.process_unsupported`
 (`{key: "tenantDomainTarget"}`).
+
+`web` sets [event web mode](configuration.md#event-web-mode) (experimental) and is, like `tenantDomainTarget`, valid in
+a layer and not in `arco.json`. It merges **per key**, not as one value: each of `mode`, `memory`, `warm` and
+`requestsPerProcess` that `arco.php` does not set (at the environment or app level) takes the layer's value, an equal
+one is fine, and a different one is a `config.layer_conflict` of kind `setting` named `web.<key>` (`web.mode`,
+`web.memory`, ...). An unknown key inside `web` is `config.layer_invalid`. The merged value goes through `web()`'s
+validation (`config.web_mode_invalid`, `config.web_memory`, `config.web_warm`, `config.web_requests_per_process`, the
+`config.web_event_*` rules), and `"mode": "event"` over a process app fails with `config.web_event_requires_laravel`.
+An older Arco refuses the key (`config.layer_invalid`), so a tool should gate it on the app's Arco version.
 
 ### Queues, storage, tables and schedules
 

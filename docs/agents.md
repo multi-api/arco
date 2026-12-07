@@ -53,7 +53,8 @@ unless the user explicitly says otherwise for the case at hand.
 - **One environment = one Lambda Web Function** `<app>-<env>` in the app's single region, plus, when configured:
   a console function `<app>-<env>-console` (commands, tinker, migrations, scheduler), one worker function
   `<app>-<env>-queue-<name>` per queue, SQS queues, S3 buckets, DynamoDB tables, a CloudFront distribution for
-  custom domains, a Lambda network connector for `vpc()`, and an execution role `arco-<app>-<env>`.
+  custom domains, a Lambda network connector for `vpc()`, and an execution role `arco-<app>-<env>`. With
+  `web('event')` the web is a classic function `<app>-<env>-web` behind an API Gateway HTTP API instead (below).
 - **Ownership by tags.** Everything Arco creates carries `arco:app` and `arco:environment` tags. Before changing or
   deleting a resource Arco checks those tags and refuses (before any change) when they name another app or
   environment.
@@ -88,6 +89,39 @@ unless the user explicitly says otherwise for the case at hand.
   `deploy.http_package_too_large` (`{max}`), `deploy.http_url_missing` (`{function}`), `remove.step_http` and
   `remove.http_scan_failed`. The URL needs `lambda:*FunctionUrlConfig`, `lambda:AddPermission`, `lambda:GetPolicy` and
   `lambda:RemovePermission`, `lambda:InvokeFunction` (the pre-check of a new version), `lambda:InvokeFunctionUrl` (the signed check of a `via: 'domain'` function) plus `lambda:GetFunctionConcurrency` and `lambda:DeleteFunctionConcurrency` on every deploy (`lambda:PutFunctionConcurrency` with `maxInstances:`) ([permissions](getting-started.md#permissions-for-http-functions)).
+- **Event web mode (experimental):** `web('event', memory:, warm:, requestsPerProcess:)` (Laravel apps only;
+  `arco.php` or a layer's `settings.web`, not `arco.json`) serves the environment's web from the classic Lambda
+  `<app>-<env>-web` (alias `live`) behind the API Gateway HTTP API `<app>-<env>` (stage `$default`), warmed by the
+  EventBridge rule `arco-<app>-<env>-web-warm` (`{"arco":"warm"}` every `warm` minutes, default 5; `false` = none).
+  There is no Web Function. `web('function')` is the default. It was not yet run on real AWS: prefer staging and tell
+  the user. Needs `multiapi/arco-laravel` `^0.30`. In event mode `timeout()` is 3 to 29
+  (default 28), `maxInstances()` is reserved concurrency, `rateLimit()` throttles the stage, `concurrency()` is
+  ignored with a warning. With `domain()`, CloudFront's origin is the API, protected by a secret `x-arco-origin`
+  header (a request without it answers 403 `x-arco-web: origin-denied`; never read or print the secret), and
+  `public/` is uploaded to the bucket `<app>-<env>-assets-<account>` (tag `arco:managed=web-assets`; `arco remove`
+  deletes it: build output, not data); one CloudFront behavior per top-level entry of `public/`, at most 75. Limits:
+  29 s, 6 MB request/response (`x-arco-error: response-too-large`), no streaming, 10 KB of response headers. A deploy
+  invokes the new version with `GET /.arco-http-check` before `live` moves, verifies `/up` through the API URL and moves
+  `live` back on failure (first deploy: API and alias deleted). Switching modes is a deploy; keep `domain()` set while
+  switching (no downtime then; without it the URL changes, `deploy.web_url_changed`).
+  Config errors: `config.web_mode_invalid`, `config.web_memory`, `config.web_warm`, `config.web_requests_per_process`,
+  `config.web_event_timeout` (`{timeout, max}`), `config.web_event_auth`, `config.web_event_tenant_domains`,
+  `config.web_event_http_via_domain` (`{name}`), `config.web_event_requires_laravel`, `config.web_event_name_collision` (`{function, environment}`), and the warning
+  `config.web_event_ignored` (`{setting}`). Steps: `deploy.step_web_function` (`{function}`), `deploy.step_web_assets`
+  (`{count}`), `deploy.step_web_gateway` (`{url}`), `deploy.step_web_warm` (`{minutes}`), `deploy.step_web_switch`
+  (`{from, to}`), `deploy.success_web_event` (`{url}`), `remove.step_web` (`{name}`). Warnings (the deploy is live):
+  `deploy.web_warm_failed` (`{error}`), `deploy.web_api_removed` (`{function}`), `deploy.web_undo_failed`
+  (`{function, error}`), `deploy.web_assets_prune_failed` (`{bucket, error}`), `deploy.web_url_changed` (`{from, to}`),
+  `deploy.web_switch_failed` (`{error}`), `deploy.web_switch_kept` (`{from, to, stack}`), `deploy.web_switch_skipped`
+  (`{function}`), `deploy.web_switch_unchecked` (`{function, error}`), `deploy.web_switch_stack_unreadable`
+  (`{stack, function, error}`). Errors are in [Deploy](#deploy) below. `deploy --json` results carry `web`:
+  `{mode, function, url}` (`url` is the API URL in event mode, the endpoint URL in function mode); `remove --json` and
+  refused results carry `"web": null`. `info --json` and `info --resources --json` have `web`: `{mode, function, url,
+  memory, timeout, warm, requestsPerProcess}` (the three event options `null` in function mode); `endpoint_auth` is
+  `NONE` in event mode; `info --resources` lists the API as type `apigateway:apis`. `arco logs --source web` reads
+  `/aws/lambda/<app>-<env>-web`. Permissions: [event web mode](getting-started.md#permissions-for-event-web-mode).
+  Full reference: [Event web mode](configuration.md#event-web-mode); moving from Bref:
+  [Migrating from Bref](migrating-from-bref.md).
 - **Tenant domain targets:** `tenantDomains(target: ...)` validates a hostname distinct from `domain()` and needs
   `domain()` in the same environment (`validation.tenant_domain_requires_domain`). It deploys and is experimental: it was
   run on real AWS once, with an administrator profile and a Route 53 target (deploy, add, activation, requests,
@@ -214,7 +248,8 @@ would otherwise give.
   - `deploy --json` and `remove --json` print NDJSON on stdout: `step` lines (`key`, `status`: `started`, `done`,
     `warning` or `note`, `params`, `message`), `progress` lines (`key`, `percent`), and exactly one final
     `result` line: `outcome` (`deployed`, `removed`, `refused`, `failed`), `app`, `environment`, `revision`, `url`,
-    `domains`, `rolled_back`, `cold_start_ms`, `cold_start_deferred` and `error` (`null` or `{"key", "message"}`).
+    `domains`, `rolled_back`, `cold_start_ms`, `cold_start_deferred`, `error` (`null` or `{"key", "message"}`),
+    `http` (name to `{function, url}`) and `web` (`{mode, function, url}`, `null` for `remove` and `refused`).
     Human text, a failing deploy command's output and PHP warnings go to stderr.
   - `ARCO_DEFER_COLD_START=1` in the shell running `arco deploy` skips the up to 60 s wait for the cold start at
     the end of the deploy: `cold_start_ms` is then `null` and a successful result has `cold_start_deferred`
@@ -254,8 +289,8 @@ Flags shared by many commands:
 |---|---|---|
 | `deploy` | Build, upload, run deploy commands, deploy, verify (rollback on failure), then workers, scheduler, domains | `--env`, `--profile`, `-y/--yes` (create a new environment), `--json`, `--package=<zip>` (deploy a prebuilt zip), `--migrate` (add `migrate --force` to this deploy's deploy commands; Laravel only), `--no-deploy-commands` (not with `--migrate`), `--dns-profile=<p>`, `--cloudflare-token=<t>`, `--permissions-boundary=<arn>`, `--config-layer=<path>`, `--force` (dangerous, see ground rules), `--force-dns` (dangerous) |
 | `package` | Build the zip only (`.arco/build/arco-<app>-<env>.zip`) | `--env`, `-o/--output=<path>`, `--config-layer=<path>` |
-| `info` | Resolved settings with their source, URL, live revision; validation | `--env`, `--profile`, `--json` (with a tenant stack it adds `tenantDomains`), `--resources` (every AWS resource tagged for the environment, each with `source` and `options`, plus `variables`, `config` (kinds include `http`), `schedules`, `scheduler` (`{every, paused}` or `null`) and `http`; `tag:GetResources`), `--permissions-boundary=<arn>`, `--config-layer=<path>` |
-| `remove` | Delete the web function, endpoint, console, workers, execution role, scheduler rule, network connector and the domain stack, DNS aliases and an Arco-requested certificate. With `tenantDomains()` it disables the mediator, counts customer domains and deletes them only with `--force`. Keeps queues, buckets, tables, SSM parameters, log groups and the code bucket. Fails with `remove.leftovers` when anything else is left; run again to finish | `--env`, `--profile`, `-y/--yes`, `--json`, `--no-wait-interfaces` (keep the execution role instead of waiting for VPC network interfaces), `--dns-profile`, `--cloudflare-token`, `--config-layer=<path>`, `--force` (with `tenantDomains()`, the only way to delete customer domains; otherwise a deprecated spelling of `--yes`; never add it on your own) |
+| `info` | Resolved settings with their source, URL, live revision; validation | `--env`, `--profile`, `--json` (with a tenant stack it adds `tenantDomains`; always `http` and `web`), `--resources` (every AWS resource tagged for the environment, each with `source` and `options`, plus `variables`, `config` (kinds include `http`), `schedules`, `scheduler` (`{every, paused}` or `null`), `http` and `web`; `tag:GetResources`), `--permissions-boundary=<arn>`, `--config-layer=<path>` |
+| `remove` | Delete the web function, endpoint, console, workers, execution role, scheduler rule, network connector and the domain stack, DNS aliases and an Arco-requested certificate (in event web mode also the HTTP API, the warm-up rule and the assets bucket). With `tenantDomains()` it disables the mediator, counts customer domains and deletes them only with `--force`. Keeps queues, buckets, tables, SSM parameters, log groups and the code bucket. Fails with `remove.leftovers` when anything else is left; run again to finish | `--env`, `--profile`, `-y/--yes`, `--json`, `--no-wait-interfaces` (keep the execution role instead of waiting for VPC network interfaces), `--dns-profile`, `--cloudflare-token`, `--config-layer=<path>`, `--force` (with `tenantDomains()`, the only way to delete customer domains; otherwise a deprecated spelling of `--yes`; never add it on your own) |
 | `logs` | Web, console, worker and HTTP function logs merged | `--env`, `--profile`, `-f/--follow`, `--since=10m` (`30s`, `10m`, `2h`, `1d` or a date; bare numbers are rejected), `--until` (not with `--follow`), `--level=debug\|info\|warning\|error`, `--request=<id>`, `--filter=<text>`, `--source=all\|web\|console\|queues\|http`, `--console`, `--queue=<name>`, `--platform`, `--config-layer=<path>`, `--json` |
 | `tenants:restore` | Enable the tenant domains mediator `<app>-<env>-tenants` again after a stopped `remove` (deletes its reserved concurrency of 0 after the ownership checks; AWS) | `--env`, `--profile`, `--config-layer=<path>`, `--json` |
 | `profile` | Show or change the remembered profile per environment (`.arco/local.php`) | `--env`, `--set=<profile>`, `--json` (not with `--set`) |
@@ -498,6 +533,7 @@ an environment).
 | `timeout(int)` | 30 | Request timeout, 3 to 900 s |
 | `maxInstances(int)` | unset | 2 to 10000 running instances |
 | `rateLimit(int)` | unset | 100 to 1000 in steps of 100, or 2000 to 10000 in steps of 1000 requests/s |
+| `web(string $mode, ?int $memory, int\|false\|null $warm, ?int $requestsPerProcess)` | `'function'` | `'event'`: classic Lambda `<app>-<env>-web` behind an HTTP API (experimental, Laravel only); `memory:` 128 to 10240 (1024), `warm:` 1 to 60 minutes or `false` (5), `requestsPerProcess:` at least 1 (none). Options merge per key. In event mode `timeout()` is 3 to 29 (28), no `auth('iam')`, no `tenantDomains()`. See [Event web mode](configuration.md#event-web-mode) |
 | `auth('public'\|'iam')` | `public` | With `domain()` the endpoint is always `IamAuth` (only CloudFront may call it) |
 | `logLevel(string)` | `info` | trace, debug, info, warn, error, fatal |
 | `variables(array)` | preset defaults | Names starting with `ARCO` (except `ARCO_TELEMETRY_DISABLE`) and Lambda's reserved names are refused. Values may be `arco-ssm:`/`arco-secret:` references |
@@ -560,6 +596,7 @@ naming the `composer require` to run. In `require`, not `require-dev` (the build
 | `cache()`, `table()` | `aws/aws-sdk-php` |
 | `failedJobsTable()` | `aws/aws-sdk-php`, `multiapi/arco-laravel` 0.6+ |
 | `arco tinker` | `laravel/tinker`, `multiapi/arco-laravel` |
+| `web('event')` | `multiapi/arco-laravel:^0.30` |
 
 `multiapi/arco` itself goes in `require-dev`.
 
@@ -725,7 +762,8 @@ Two different identities matter:
   [Minimal IAM permissions](getting-started.md#minimal-iam-permissions), with additions per feature:
   [queues](getting-started.md#permissions-for-queues),
   [storage and tables](getting-started.md#permissions-for-storage-and-tables),
-  [custom domains](getting-started.md#permissions-for-custom-domains), [VPC](getting-started.md#permissions-for-vpc)
+  [custom domains](getting-started.md#permissions-for-custom-domains), [VPC](getting-started.md#permissions-for-vpc),
+  [event web mode](getting-started.md#permissions-for-event-web-mode)
   and [enforcing a permissions boundary](getting-started.md#enforcing-a-permissions-boundary). In short: Lambda Web
   Function actions, IAM role actions on `role/arco-*`, S3 on `arco-*`, SSM on `parameter/<app>/*`, CloudWatch Logs,
   `sts:GetCallerIdentity`, the console/worker Lambda actions, EventBridge for the scheduler, `tag:GetResources`,
@@ -803,6 +841,10 @@ not. The most common ones:
 | `validation.plaintext_secret` (warning) | A secret-looking variable holds plain text | Move it to `arco secret:set` and an `arco-ssm:` reference |
 | `validation.scheduler_needs_console` | `scheduler()` with `console(false)` | Remove one of them |
 | `validation.boundary_with_custom_role` | `permissionsBoundary()` (or the flag/variable) with `role()` | Drop one; put the boundary on the custom role in IAM |
+| `config.web_mode_invalid`, `config.web_memory`, `config.web_warm`, `config.web_requests_per_process` | A `web()` value out of range | Fix the value the message names |
+| `config.web_event_timeout`, `config.web_event_auth`, `config.web_event_tenant_domains`, `config.web_event_http_via_domain`, `config.web_event_requires_laravel` | `web('event')` with `timeout()` over 29, `auth('iam')`, `tenantDomains()`, an `http(via: 'domain')` function, or in a process app | Lower the timeout, drop the setting, or keep `web('function')` |
+| `config.web_event_name_collision` | Event mode's `<app>-<env>-web` would be the function of another environment named `<env>-web` | Rename that environment or keep `web('function')`; ask the user |
+| `config.web_event_ignored` (warning) | `concurrency()` in event mode | Nothing to do, or remove it |
 | `binary.unknown_php`, `binary.unknown_build`, `binary.build_and_version` | Runtime selection this Arco version does not know, or `build()` mixed with `php()` | Use a PHP minor or build the message lists; upgrade Arco for newer ones |
 
 ### Credentials and accounts
@@ -832,6 +874,9 @@ not. The most common ones:
 | `deploy.region_changed` | `region()` changed for a deployed environment | Restore the region, or deploy under a new environment name |
 | `stack.not_ours` | A CloudFormation stack with Arco's name not tagged for this environment | Rename or remove that stack, or change the app/environment name |
 | `remove.tenants_need_force` | `remove` found customer domains (tenants) of `tenantDomains()`; nothing was deleted and the mediator stays disabled | Ask the user. Only with their explicit go-ahead, `remove --force`; never on your own. To keep the environment instead: `arco tenants:restore --env=<env>` |
+| `deploy.web_name_taken` | A Web Function named `<app>-<env>-web` (not another environment's) blocks event mode's function; refused even with `--force` | Ask the user to delete it if unused, or rename the app or environment |
+| `deploy.web_assets_not_owned`, `remove.web_assets_not_owned` | The assets bucket name exists without this environment's `arco:managed=web-assets` tags, or in another account | Rename the app or environment, or the user removes that bucket. Never delete it yourself |
+| `deploy.web_switch_domain_left` | Switching to event mode while `domain()` left `arco.php` but its stack still serves the Web Function | Deploy the switch with `domain()` still set, or keep `web('function')` until `arco remove` deletes the stack |
 | `deploy.network_foreign` | A network connector named `<app>-<env>` with another operator role (refused even with `--force`) | Remove or rename it, or change the app/environment name |
 
 ### Build and package
@@ -876,6 +921,11 @@ not. The most common ones:
 | `deploy.endpoint_not_found`, `_wrong_type`, `_wrong_service`, `_wrong_vpc`, `_vpc_mixed` | A `vpce-...` in `endpoints` is not a gateway endpoint for that service in the subnets' VPC, or the subnets span VPCs | Fix the id (or use the service name to let Arco manage it), or use subnets of one VPC |
 | `deploy.endpoint_conflict`, `deploy.endpoint_timeout` | Another deploy changed the endpoint at the same time, or it was not available in time | Deploy again |
 | `deploy.endpoint_tag_limit` | About 47 environments already share the endpoint (EC2's 50-tag limit) | Remove stale `arco:uses:*` tags, or name another endpoint |
+| `deploy.web_check_failed`, `deploy.web_check_failed_first` | Event mode: the new version of `<app>-<env>-web` did not answer the boot check; nothing public changed | `arco logs --source web`, fix the app, deploy again |
+| `deploy.web_package_too_large` | Event mode runs the console package, over Lambda's 250 MB | `->exclude([...])` large folders, or `web('function')` |
+| `deploy.web_assets_too_many_paths` | More top-level entries in `public/` than CloudFront behaviors (`{count, max}`, 75; an `http(via: 'domain')` overflow is `config.http_via_domain_too_many_routes`) | Move top-level files of `public/` into a directory |
+| `deploy.web_assets_remove_stuck`, `remove.web_assets_remove_stuck` | The assets bucket could not be emptied (object lock or a deny policy) | The user checks the bucket; run again |
+| `deploy.web_missing`, `deploy.web_update_failed` | The event function disappeared or Lambda refused the update (`{function, reason}`) | Read the reason; deploy again |
 | `deploy.boundary_denied` | IAM denied a role write under a permissions boundary | The boundary passed must be exactly the one the account requires; ask the account owner |
 
 Warnings whose message starts with "The deploy is live and verified" (`deploy.scheduler_failed`,

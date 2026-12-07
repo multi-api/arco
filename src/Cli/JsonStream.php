@@ -154,6 +154,7 @@ final class JsonStream
      * @param array<string, string|int> $errorParams the error key's params; `error.params` is only written when not empty
      * @param array<string, array{function: string, url: string}> $http the HTTP functions this deploy activated, by http() name
      * @param array{log_group: string, since_ms: int, stream_prefixes: list<string>}|null $coldStartDeferred where to read a cold start ARCO_DEFER_COLD_START skipped
+     * @param array<string, string> $web the web this deploy serves, {mode, function, url}; [] (written as null) without a deploy
      */
     public function result(
         string $outcome,
@@ -169,6 +170,7 @@ final class JsonStream
         array $errorParams = [],
         ?array $coldStartDeferred = null,
         array $http = [],
+        array $web = [],
     ): void {
         if ($this->result) {
             return;
@@ -191,6 +193,9 @@ final class JsonStream
             'error' => $errorKey === null ? null : ['key' => $errorKey, 'message' => (string) $errorMessage] + ($errorParams === [] ? [] : ['params' => $errorParams]),
             // Additive (0.27), last: the HTTP functions that passed this deploy's check, name => {function, url}; {} without any.
             'http' => (object) $http,
+            // Additive (event web mode), after http: {mode, function, url} of the web a deploy serves (the Web Function
+            // and its endpoint in function mode, the web function and its HTTP API in event mode); null without a deploy.
+            'web' => $web === [] ? null : $web,
         ], ['app' => $app, 'environment' => $environment]);
         $this->result = true;
     }

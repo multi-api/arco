@@ -17,7 +17,8 @@ Laravel preset tells you to install it if it is missing). Arco builds for Linux 
 downloads a checksum-verified FrankenPHP binary on first use (cached under `~/.arco/cache`).
 
 Keep `multiapi/arco` and `multiapi/arco-laravel` on the same release line (0.9 with 0.9; any 1.x with any 1.x).
-Upgrading an app deployed with an earlier Arco: read [Upgrading](upgrading.md) first.
+Upgrading an app deployed with an earlier Arco: read [Upgrading](upgrading.md) first. Moving a Laravel app deployed
+with Bref and the Serverless Framework: read [Migrating from Bref](migrating-from-bref.md).
 
 ## Go apps
 
@@ -144,7 +145,7 @@ does not list under `packages` (`packages-dev` is not deployed), prints one line
 
 ```
 Install the Composer packages these features need before deploying:
-  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.29
+  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.30
 ```
 
 Versions are not compared here; `arco deploy` checks them in the built package. Without a `composer.lock`
@@ -733,6 +734,10 @@ Every line has `schema` (`1`) and `type`, one of:
   - `error` is `null` on success, otherwise `{"key": ..., "message": ...}`.
   - For `remove`, `revision`, `url`, `cold_start_ms` and `cold_start_deferred` are always `null`, `domains` is
     `[]` and `rolled_back` is `false`.
+  - Two keys follow `error`: `http` (0.27), the HTTP functions that passed this deploy's check, name to
+    `{function, url}` (`{}` without any), and `web`, the web the deploy serves: `{mode, function, url}`, with `mode`
+    `function` (the Web Function and its endpoint URL) or `event` (`<app>-<env>-web` and its HTTP API URL, see
+    [Event web mode](configuration.md#event-web-mode)). `web` is `null` for `remove` and for a `refused` result.
 
 `outcome` is one of:
 
@@ -865,7 +870,8 @@ A deploy role (like the one of Arco's own end-to-end run, in a dedicated test ac
   `lambda:GetFunctionUrlConfig`: without it the `http` URL is `null`). `arco remove` confirms each listed
   resource it deletes with the read it already uses for that type (`lambda:GetWebFunction`, `lambda:GetFunctionConfiguration`,
   `lambda:GetNetworkConnector`, `events:DescribeRule`, `resource-groups:GetGroup`, `cloudformation:DescribeStacks`,
-  `ec2:DescribeVpcEndpoints`); one it cannot read stays a leftover
+  `ec2:DescribeVpcEndpoints`, and for event web mode `apigateway:GET` and `s3:ListBucket`); one it cannot read stays a
+  leftover
 - for the runtime clean-up: `s3:ListBucket` on the code bucket and `s3:GetObject`, `s3:PutObject`,
   `s3:DeleteObject` on `runtime/*`
 - for queues (only when `arco.php` has `queue()`; see [Permissions for queues](#permissions-for-queues))
@@ -873,6 +879,7 @@ A deploy role (like the one of Arco's own end-to-end run, in a dedicated test ac
   [Permissions for storage and tables](#permissions-for-storage-and-tables))
 - for HTTP functions (only when `arco.php` or the config layer has `http()`; see
   [Permissions for HTTP functions](#permissions-for-http-functions))
+- for event web mode (only with `web('event')`; see [Permissions for event web mode](#permissions-for-event-web-mode))
 
 For your own apps, scope the SSM resource to your parameters and add Secrets Manager read access
 if you use `arco-secret:` references. If a permission is missing, Arco reports which operation
@@ -963,6 +970,61 @@ Adopting a retained queue, bucket or table from a [config layer](config-layer.md
 Without queues in `arco.php` a deploy reads the queue stack only to clean up after removed queues, and a
 profile without CloudFormation access is not asked for any of this. The execution role's statements (and
 what to add to your own `role()`) are in [Queue permissions](configuration.md#queue-permissions).
+
+### Permissions for event web mode
+
+Only when `arco.php` or the config layer has `web('event')` (experimental, see
+[Event web mode](configuration.md#event-web-mode)); on top of the minimal permissions:
+
+- **API Gateway** (the HTTP API `<app>-<env>`): `apigateway:GET`, `apigateway:POST`, `apigateway:PUT`,
+  `apigateway:PATCH` and `apigateway:DELETE` on `arn:aws:apigateway:*::/apis` and `arn:aws:apigateway:*::/apis/*`
+  (`PUT` is one of the two actions AWS lists for creating a stage). Taking over an API that has no Arco tags with
+  `deploy --force` also tags it, and AWS authorizes that call (`TagResource`) with `apigateway:POST`,
+  `apigateway:PUT` and `apigateway:PATCH` on `arn:aws:apigateway:*::/tags/*`; there is no `apigateway:TagResource`
+  action in IAM. A new API is tagged by the create call itself. API Gateway's IAM names an API by its id, not its
+  name, so these cannot be limited to the app's APIs; they do not let an API invoke a function, which takes
+  `lambda:AddPermission` on that function (below)
+- **Lambda** on the function (`arn:aws:lambda:*:*:function:*-web` and `...:*-web:*`): the actions of the HTTP
+  functions without the Function URL ones, `lambda:CreateFunction`, `lambda:UpdateFunctionCode`,
+  `lambda:UpdateFunctionConfiguration`, `lambda:GetFunctionConfiguration`, `lambda:PublishVersion`,
+  `lambda:CreateAlias`, `lambda:UpdateAlias`, `lambda:GetAlias`, `lambda:TagResource`, `lambda:ListTags`,
+  `lambda:ListVersionsByFunction`, `lambda:DeleteFunction`; plus `lambda:DeleteAlias` (a failed first deploy deletes
+  the `live` alias), `lambda:InvokeFunction` (the check of a new version), `lambda:AddPermission`,
+  `lambda:RemovePermission` and `lambda:GetPolicy` (the statements that let the API and the warm-up rule invoke it),
+  and `lambda:GetFunctionConcurrency`, `lambda:PutFunctionConcurrency` and `lambda:DeleteFunctionConcurrency`
+  (`maxInstances()`). The ownership check also reads a Web Function of that name (`lambda:GetWebFunction`,
+  `lambda:ListTags`; the minimal `lambda:*WebFunction*` covers it)
+- **EventBridge** on the warm-up rule (`arn:aws:events:*:*:rule/arco-*-web-warm`): `events:PutRule`,
+  `events:PutTargets`, `events:DescribeRule`, `events:ListTagsForResource`, `events:RemoveTargets`,
+  `events:DeleteRule`, `events:TagResource`. Without `events:DescribeRule` or `events:ListTagsForResource` an
+  event-mode deploy or remove stops with `deploy.tags_unreadable` / `remove.tags_unreadable` (unlike the scheduler
+  rule, which is skipped with a warning)
+- **With `domain()`**, the [custom domain permissions](#permissions-for-custom-domains) (the CloudFront origin access
+  control actions included: the assets bucket uses an S3 one) and, on the assets bucket and its objects
+  (`arn:aws:s3:::<app>-*-assets-*` and `arn:aws:s3:::<app>-*-assets-*/*`): `s3:ListBucket`, `s3:CreateBucket`,
+  `s3:PutBucketTagging`, `s3:GetBucketTagging`, `s3:PutBucketPublicAccessBlock`, `s3:PutEncryptionConfiguration`,
+  `s3:PutBucketPolicy`, `s3:GetObject`, `s3:PutObject`, `s3:PutObjectAcl` (the uploads send the
+  `bucket-owner-full-control` ACL), `s3:DeleteObject`, and for `arco remove` and a switch back to
+  function mode `s3:ListBucketVersions`, `s3:DeleteObjectVersion` and `s3:DeleteBucket`. The bucket name holds the
+  account id (`sts:GetCallerIdentity`, already in the minimal list)
+- **Switching** from function mode with `domain()` waits for the distribution (`cloudfront:GetDistribution`) and
+  removes the Web Function's statement and the Web Function (`lambda:GetResourcePolicy`, `lambda:PutResourcePolicy`,
+  `lambda:DeleteResourcePolicy`, `lambda:DeleteWebFunction`): the custom domain and minimal lists already have them
+
+`arco remove` uses the reads and deletes above (`apigateway:GET` and `apigateway:DELETE`, the EventBridge reads,
+`events:RemoveTargets` and `events:DeleteRule`, `lambda:GetFunctionConfiguration`, `lambda:ListTags`,
+`lambda:DeleteFunction`, `lambda:RemovePermission`, and the S3 ones), also for a function-mode environment that event
+mode left resources in. `arco remove` of an event-mode environment reads the assets bucket (`s3:ListBucket`,
+`s3:GetBucketTagging`) even without `domain()`, so it needs those two. `arco info` reads `lambda:GetFunctionConfiguration` and `lambda:GetAlias` on the function and
+`apigateway:GET`; `arco info --resources` reads `apigateway:GET` in event mode and `lambda:GetWebFunctionEndpoint` in
+function mode (in the minimal `lambda:*WebFunction*`).
+
+**Function mode.** Every verified function-mode deploy also calls `lambda:GetFunctionConfiguration` on
+`<app>-<env>-web`, to clean up after a switch back from event mode. It is optional: a profile without it gets
+`AccessDenied`, which Arco reads as "no event function", so profiles that never use event mode need nothing new.
+
+The managed execution role only gains the function's log group, `/aws/lambda/<app>-<env>-web`. With your own
+`role()`, allow it to write that log group.
 
 ### Permissions for storage and tables
 
@@ -1352,7 +1414,8 @@ the profile is handed out:
 
 For the guard to hold, every Lambda write the deploy profile has must be scoped to this app's functions,
 `<app>-*`: the Web Function `<app>-<env>` with its revisions and its endpoint, the console `<app>-<env>-console`
-the workers `<app>-<env>-queue-<queue>` and the HTTP functions `<app>-<env>-http-<name>`. In a guarded profile,
+the workers `<app>-<env>-queue-<queue>`, the HTTP functions `<app>-<env>-http-<name>` and the event web function
+`<app>-<env>-web`. In a guarded profile,
 replace the Lambda entries of the minimal permissions (the queue and HTTP ones included) with these statements. Replace `<account>` and `<app>`; for a profile that
 deploys several apps, list one resource per app.
 
@@ -1376,7 +1439,7 @@ deploys several apps, list one resource per app.
     "Action": [
       "lambda:CreateFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
       "lambda:GetFunctionConfiguration", "lambda:PublishVersion", "lambda:CreateAlias", "lambda:UpdateAlias",
-      "lambda:GetAlias", "lambda:PutFunctionEventInvokeConfig", "lambda:TagResource", "lambda:ListTags",
+      "lambda:GetAlias", "lambda:DeleteAlias", "lambda:PutFunctionEventInvokeConfig", "lambda:TagResource", "lambda:ListTags",
       "lambda:DeleteFunction", "lambda:InvokeFunction", "lambda:AddPermission", "lambda:RemovePermission",
       "lambda:GetPolicy", "lambda:GetFunctionRecursionConfig", "lambda:PutFunctionRecursionConfig",
       "lambda:CreateFunctionUrlConfig", "lambda:GetFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig",
@@ -1426,7 +1489,12 @@ deploys several apps, list one resource per app.
   matches `shop-admin-production`). Give apps names where none is another's name followed by `-`, or scope each
   environment: `<app>-<env>` and `<app>-<env>-*`.
 - `lambda:InvokeFunction` on `function:<app>-*` is what `arco command`, `arco tinker` and the deploy commands use
-  on the console, and what the deploy uses to check a new version of an HTTP function before its alias moves.
+  on the console, and what the deploy uses to check a new version of an HTTP function or of the event web function
+  before its alias moves.
+- **Event web mode** also needs API Gateway, EventBridge and S3 actions
+  ([Permissions for event web mode](#permissions-for-event-web-mode)). None of them writes Lambda code, but the API
+  Gateway actions cannot be scoped to the app (an HTTP API's ARN holds its id): they reach every HTTP API of the
+  account and region.
 
 **What the profile must not have, or the guard is bypassed.** The guard only works when nothing else in the
 profile's policies (inline, managed, group, or an AWS-managed policy such as `AdministratorAccess`,

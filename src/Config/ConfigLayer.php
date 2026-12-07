@@ -30,6 +30,7 @@ final readonly class ConfigLayer
      * PHP-app feature in v1, so a process app keeps getting `unknown key` for it.
      */
     private const LAYER_SETTINGS = ['tenantDomainTarget' => 'string'];
+    private const WEB = ['mode' => 'string', 'memory' => 'int', 'warm' => 'int|false', 'requestsPerProcess' => 'int'];
     private const QUEUE = [
         'timeout' => 'int', 'memory' => 'int', 'maxInstances' => 'int', 'batchSize' => 'int', 'tries' => 'int',
         'dlq' => 'bool', 'fifo' => 'bool', 'default' => 'bool', 'adopt' => 'bool', 'existing' => 'string', 'route' => 'string',
@@ -154,6 +155,8 @@ final readonly class ConfigLayer
                 self::checkType($value, self::LAYER_SETTINGS[$key], $p);
             } elseif ($key === 'vpc') {
                 self::checkVpc($value, $p);
+            } elseif ($layer && $key === 'web') {
+                self::checkWeb($value, $p);
             } elseif ($key === 'cache' || $key === 'failedJobsTable') {
                 self::checkTableSetting($value, $p);
             } else {
@@ -173,6 +176,16 @@ final readonly class ConfigLayer
                 'endpoints' => self::checkEndpoints($value, $p),
                 default => throw self::invalid($p, 'unknown key'),
             };
+        });
+    }
+
+    private static function checkWeb(mixed $web, string $at): void
+    {
+        self::checkMap($web, $at, null, function (string $key, mixed $value, string $p): void {
+            if (! isset(self::WEB[$key])) {
+                throw self::invalid($p, 'unknown key');
+            }
+            self::checkType($value, self::WEB[$key], $p);
         });
     }
 
