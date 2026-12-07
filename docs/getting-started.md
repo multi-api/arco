@@ -1001,7 +1001,8 @@ Only when `arco.php` or the config layer has `web('event')` (experimental, see
   rule, which is skipped with a warning)
 - **With `domain()`**, the [custom domain permissions](#permissions-for-custom-domains) (the CloudFront origin access
   control actions included: the assets bucket uses an S3 one) and, on the assets bucket and its objects
-  (`arn:aws:s3:::<app>-*-assets-*` and `arn:aws:s3:::<app>-*-assets-*/*`): `s3:ListBucket`, `s3:CreateBucket`,
+  (`arn:aws:s3:::arco-web-assets-*` and `arn:aws:s3:::arco-web-assets-*/*`: the fixed prefix keeps these
+  permissions off the buckets of `storage()`, which a `*-assets-*` pattern would not): `s3:ListBucket`, `s3:CreateBucket`,
   `s3:PutBucketTagging`, `s3:GetBucketTagging`, `s3:PutBucketPublicAccessBlock`, `s3:PutEncryptionConfiguration`,
   `s3:PutBucketPolicy`, `s3:GetObject`, `s3:PutObject`, `s3:PutObjectAcl` (the uploads send the
   `bucket-owner-full-control` ACL), `s3:DeleteObject`, and for `arco remove` and a switch back to

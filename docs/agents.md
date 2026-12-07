@@ -98,7 +98,7 @@ unless the user explicitly says otherwise for the case at hand.
   (default 28), `maxInstances()` is reserved concurrency, `rateLimit()` throttles the stage, `concurrency()` is
   ignored with a warning. With `domain()`, CloudFront's origin is the API, protected by a secret `x-arco-origin`
   header (a request without it answers 403 `x-arco-web: origin-denied`; never read or print the secret), and
-  `public/` is uploaded to the bucket `<app>-<env>-assets-<account>` (tag `arco:managed=web-assets`; `arco remove`
+  `public/` is uploaded to the bucket `arco-web-assets-<app>-<env>-<account>` (tag `arco:managed=web-assets`; `arco remove`
   deletes it: build output, not data); one CloudFront behavior per top-level entry of `public/`, at most 75. Limits:
   29 s, 6 MB request/response (`x-arco-error: response-too-large`), no streaming, 10 KB of response headers. A deploy
   invokes the new version with `GET /.arco-http-check` before `live` moves, verifies `/up` through the API URL and moves

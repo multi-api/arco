@@ -11,6 +11,21 @@ composer require multiapi/arco-laravel:^0.30
 vendor/bin/arco info --env=staging     # validation runs here: errors and deprecations name the fix
 ```
 
+## Upgrading to 0.30.1: the assets bucket name
+
+Only for an environment that deployed `web('event')` with `domain()` on 0.30.0, which named its assets bucket
+`<app>-<env>-assets-<account>`. From this version it is `arco-web-assets-<app>-<env>-<account>`:
+
+- Add `arn:aws:s3:::arco-web-assets-*` and `arn:aws:s3:::arco-web-assets-*/*` where your deploy profile has the assets
+  bucket permissions (`<app>-*-assets-*`), see
+  [Permissions for event web mode](getting-started.md#permissions-for-event-web-mode). Arco Cloud's connect template
+  version 20 already has them.
+- The next deploy creates the new bucket and uploads `public/` to it, and CloudFront serves from it once the distribution
+  is updated. The old bucket stays until you delete it (it holds a copy of `public/`, tagged `arco:managed=web-assets`),
+  or until `arco remove` or a switch back to `web('function')`, which delete it too when it carries that tag for this
+  environment. A bucket of that old name without the tag (`storage('assets')` makes one) is never touched.
+- Nothing to do for function mode, or for event mode without `domain()`.
+
 ## Upgrading to 0.30.0: event web mode (experimental)
 
 Existing configurations need no change: function mode, the default, deploys as before. To use `web('event')` (see

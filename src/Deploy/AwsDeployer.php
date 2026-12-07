@@ -2054,12 +2054,17 @@ final class AwsDeployer implements Deployer
         if ($api !== null && Ownership::tagged($api['tags'], $config)) {
             $gateway->delete($config);
         }
-        try {
-            // Arco's build output, not user data: emptied and deleted.
-            (new AssetsBucket($this->aws->s3()))->remove(AssetsBucket::name($config, $this->aws->accountId()), $tags);
-        } catch (DeployException $e) {
-            if ($e->key !== 'deploy.web_assets_not_owned') {
-                throw $e;
+        // Arco's build output, not user data: emptied and deleted. The name 0.30.0 used goes too, when it is Arco's.
+        foreach ([AssetsBucket::name($config, $this->aws->accountId()), $this->legacyAssetsBucket($config)] as $bucket) {
+            if ($bucket === null) {
+                continue;
+            }
+            try {
+                (new AssetsBucket($this->aws->s3()))->remove($bucket, $tags);
+            } catch (DeployException $e) {
+                if ($e->key !== 'deploy.web_assets_not_owned') {
+                    throw $e;
+                }
             }
         }
         $this->eventWebFunction()->remove($config);
@@ -2510,7 +2515,7 @@ final class AwsDeployer implements Deployer
      * @param list<string> $queues
      * @param list<string> $http
      * @param NamedResource|null $executionRole set to the execution role Arco manages, null when there is none
-     * @param array{webFunction: ?NamedResource, function: ?NamedResource, rule: ?NamedResource, api: array{id: string, endpoint: string, tags: array<string, string>}|null, bucket: ?string}|null $eventWeb
+     * @param array{webFunction: ?NamedResource, function: ?NamedResource, rule: ?NamedResource, api: array{id: string, endpoint: string, tags: array<string, string>}|null, bucket: ?string, legacyBucket: ?string}|null $eventWeb
      *        set to what of event web mode exists (eventWebToRemove()) with $withEventWeb, null otherwise
      * @param bool $withEventWeb read (and check) event web mode's resources: event mode, or their leftovers in function mode
      * @return NamedResource|null the web function, null when it does not exist
@@ -2556,7 +2561,7 @@ final class AwsDeployer implements Deployer
      * A bucket by the assets bucket's name without arco:managed=web-assets is not the assets bucket (a storage()
      * bucket named "assets", say): it is kept, like every user bucket.
      *
-     * @return array{webFunction: ?NamedResource, function: ?NamedResource, rule: ?NamedResource, api: array{id: string, endpoint: string, tags: array<string, string>}|null, bucket: ?string}
+     * @return array{webFunction: ?NamedResource, function: ?NamedResource, rule: ?NamedResource, api: array{id: string, endpoint: string, tags: array<string, string>}|null, bucket: ?string, legacyBucket: ?string}
      * @throws DeployException remove.not_owned, remove.untagged_resource, remove.tags_unreadable
      */
     private function eventWebToRemove(AppConfig $config, OwnershipGuard $guard): array
@@ -2593,7 +2598,27 @@ final class AwsDeployer implements Deployer
             'rule' => $guard->schedulerRule(WarmRule::name($config), WarmRule::MARKER),
             'api' => $api,
             'bucket' => $bucket,
+            'legacyBucket' => $this->legacyAssetsBucket($config),
         ];
+    }
+
+    /**
+     * The assets bucket under the name 0.30.0 used (AssetsBucket::legacyName()), only when it is Arco's for this
+     * environment: tagged arco:managed=web-assets with this app and environment. A bucket of that name that is anything
+     * else (storage('assets') makes one) is never touched, nor is one that cannot be read: null.
+     */
+    private function legacyAssetsBucket(AppConfig $config): ?string
+    {
+        $bucket = AssetsBucket::legacyName($config, $this->aws->accountId());
+        try {
+            $tags = (new AssetsBucket($this->aws->s3()))->tags($bucket);
+        } catch (AwsException) {
+            return null;
+        }
+        if ($tags === null || ($tags['arco:managed'] ?? null) !== AssetsBucket::MANAGED || ! Ownership::tagged($tags, $config)) {
+            return null;
+        }
+        return $bucket;
     }
 
     /**
@@ -2601,7 +2626,7 @@ final class AwsDeployer implements Deployer
      * API, the web function, then the assets bucket, emptied first (Arco's build output, not user data). Only what
      * eventWebToRemove() found, after checkRemoval().
      *
-     * @param array{webFunction: ?NamedResource, function: ?NamedResource, rule: ?NamedResource, api: array{id: string, endpoint: string, tags: array<string, string>}|null, bucket: ?string} $eventWeb
+     * @param array{webFunction: ?NamedResource, function: ?NamedResource, rule: ?NamedResource, api: array{id: string, endpoint: string, tags: array<string, string>}|null, bucket: ?string, legacyBucket: ?string} $eventWeb
      * @param callable(string, array<string, string|int>): void $step
      */
     private function removeEventWeb(AppConfig $config, array $eventWeb, callable $step): void
@@ -2618,10 +2643,13 @@ final class AwsDeployer implements Deployer
             $step('remove.step_web', ['name' => $config->webFunctionName()]);
             $this->eventWebFunction()->remove($config);
         }
-        if ($eventWeb['bucket'] !== null) {
-            $step('remove.step_web', ['name' => $eventWeb['bucket']]);
+        foreach ([$eventWeb['bucket'], $eventWeb['legacyBucket']] as $bucket) {
+            if ($bucket === null) {
+                continue;
+            }
+            $step('remove.step_web', ['name' => $bucket]);
             try {
-                (new AssetsBucket($this->aws->s3()))->remove($eventWeb['bucket'], self::tags($config));
+                (new AssetsBucket($this->aws->s3()))->remove($bucket, self::tags($config));
             } catch (DeployException $e) {
                 // AssetsBucket speaks deploy.*: a remove reports remove.* keys.
                 if (! in_array($e->key, ['deploy.web_assets_not_owned', 'deploy.web_assets_remove_stuck'], true)) {

@@ -32,8 +32,30 @@ final class AssetsBucket
     {
     }
 
-    /** <app>-<environment>-assets-<account>; the app and environment part is shortened with a hash to fit 63 characters. */
+    /** Every assets bucket starts with this: no storage() bucket (<app>-<environment>-<storage>-<account>) is named so by accident. */
+    public const NAME_PREFIX = 'arco-web-assets-';
+
+    /**
+     * arco-web-assets-<app>-<environment>-<account>; the app and environment part is shortened with a hash to fit 63
+     * characters. The fixed prefix lets an IAM policy (and a person) tell Arco's bucket from a bucket of the app's data,
+     * which a `-assets-<account>` suffix could not: `storage('assets')` makes exactly that bucket.
+     */
     public static function name(AppConfig $config, string $account): string
+    {
+        $base = $config->app . '-' . $config->environment;
+        $tail = '-' . $account;
+        $room = 63 - strlen(self::NAME_PREFIX) - strlen($tail);
+        if (strlen($base) > $room) {
+            $base = rtrim(substr($base, 0, $room - 9), '-.') . '-' . substr(md5($base), 0, 8);
+        }
+        return self::NAME_PREFIX . $base . $tail;
+    }
+
+    /**
+     * The name 0.30.0 gave the bucket, <app>-<environment>-assets-<account>: remove and a switch back to function mode
+     * still delete it when it is Arco's (tagged arco:managed=web-assets for this environment).
+     */
+    public static function legacyName(AppConfig $config, string $account): string
     {
         $base = $config->app . '-' . $config->environment;
         $tail = '-assets-' . $account;

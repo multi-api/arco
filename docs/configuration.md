@@ -1572,7 +1572,7 @@ The other settings in event mode:
   and only this API, invoke it.
 - **The warm-up rule** `arco-<app>-<env>-web-warm` (EventBridge, `rate(<warm> minutes)`), targeting the `live` alias,
   with the statement `arco-web-warm`.
-- **With `domain()`**: the assets bucket `<app>-<env>-assets-<account>` and the CloudFront distribution (below).
+- **With `domain()`**: the assets bucket `arco-web-assets-<app>-<env>-<account>` and the CloudFront distribution (below).
 - **No Web Function** and no Web Function endpoint.
 
 ### How requests are served

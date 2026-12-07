@@ -3,6 +3,22 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.30.1
+
+Released 2026-12-07. Public suffix list unchanged (`VERSION: 2026-12-07_07-21-30_UTC`). The real-AWS end-to-end run of
+event web mode with `domain()` passed again on 2026-12-07 with the new bucket name (`test_event_web_mode_with_domain`); the
+base real-AWS suite was not run again. `multiapi/arco-laravel` has no change in this release (`^0.30` stays).
+
+- **Changed:** the assets bucket of event web mode is named `arco-web-assets-<app>-<env>-<account>` (it was
+  `<app>-<env>-assets-<account>` in 0.30.0). The old name is what `storage('assets')` creates, so a policy that allowed
+  Arco to write objects to `*-assets-<account>` also reached a bucket of the app's data. With the fixed prefix an IAM
+  policy can allow the assets bucket and nothing else: the permissions of
+  [Permissions for event web mode](docs/getting-started.md#permissions-for-event-web-mode) are on
+  `arn:aws:s3:::arco-web-assets-*`. An environment deployed with `web('event')` and `domain()` on 0.30.0 gets the new bucket at
+  its next deploy; the old one (tagged `arco:managed=web-assets`) stays until you delete it, or until `arco remove` or a
+  switch back to function mode, which delete it too. See
+  [Upgrading](docs/upgrading.md#upgrading-to-0301-the-assets-bucket-name).
+
 ## 0.30.0
 
 Released 2026-12-07. Public suffix list `VERSION: 2026-12-07_07-21-30_UTC`. The real-AWS end-to-end run of event web
