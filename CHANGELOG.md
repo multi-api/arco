@@ -3,6 +3,18 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.31.1
+
+Released 2026-12-11. Public suffix list unchanged (`VERSION: 2026-12-08_20-45-04_UTC`). Upgrade `multiapi/arco-laravel`
+to 0.31.1 too: the fix is in it (`^0.31` already allows it). The real-AWS end-to-end run was not done for this
+release; the bug was reproduced and the cause confirmed on real AWS (arco-e2e) with 0.30.1. e2e on Floci runs in CI.
+
+- **Fixed:** in event web mode, a request that reached an instance idle for longer than the function's timeout failed
+  at once with a 500 (`Maximum execution time of 28 seconds exceeded`), and the process restarted. The loop armed
+  PHP's time limit for each request but never disarmed it; under FrankenPHP the limit runs on the wall clock, so the
+  wait for the next invocation used it up. `multiapi/arco-laravel` now disarms it after every request, including
+  early answers (origin denied, static files). Web Functions and `http()` functions were not affected.
+
 ## 0.31.0
 
 Released 2026-12-10. Public suffix list refreshed (`VERSION: 2026-12-08_20-45-04_UTC`). Requires
