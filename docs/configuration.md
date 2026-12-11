@@ -1767,9 +1767,12 @@ without that permission simply skips the switch clean-up.
 - **6 MB.** Requests and responses go through Lambda's 6 MB invoke payload. A larger response answers `500` with
   `x-arco-error: response-too-large` and logs `{"arco":"error","type":"response_too_large"}`; binary bodies are
   base64-encoded, so their limit is about 4.5 MB. Send large files from S3 ([`storage()`](#storage)) instead.
-- **No streaming yet.** The answer is buffered and sent when the app has finished it: `response()->stream()` and
-  server-sent events arrive in one piece at the end, and `defer()` and terminate callbacks run before the answer is
-  sent, so they delay it. [Responses](#responses) describes the Web Function, which streams.
+- **No streaming.** API Gateway HTTP APIs cannot stream: the answer is buffered and sent when the app has finished
+  it, so `response()->stream()` and server-sent events arrive whole, in one piece, at the end.
+  [Responses](#responses) describes the Web Function, which streams.
+- **Work after the response.** `defer()` and terminate callbacks (`app()->terminating()`) run once the answer is sent,
+  in the same execution environment, so they do not delay it. They still count towards `timeout()` and the function's
+  duration, and the environment takes no other request until they finish.
 - **10 KB of response headers**, or API Gateway answers 500 (the function logs a warning above 9.5 KB).
 - No `auth('iam')`, no `tenantDomains()`, no process apps, no WebSockets, no API Gateway authorizers, usage plans or
   API keys, and no custom domain on API Gateway itself (`domain()` is on CloudFront). The app handles CORS.
