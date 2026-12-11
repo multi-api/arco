@@ -165,6 +165,14 @@ trait ConfiguresDeployment
      * those that never reach the app. Off by default: each line is ingested and scanned like any other log line.
      */
     public function accessLog(bool $enabled = true): static { $this->settings['accessLog'] = $enabled; return $this; }
+
+    /**
+     * Close the database connections after every web request and every queue invocation instead of keeping them for
+     * the next one. A warm function holds its connection open: a database that pauses when idle (Aurora Serverless v2
+     * with a minimum of 0 ACU) then stays awake for as long as the function stays warm. Off by default: each request
+     * that uses the database opens a new connection.
+     */
+    public function releaseDatabaseConnections(bool $enabled = true): static { $this->settings['releaseDatabaseConnections'] = $enabled; return $this; }
     /** Anonymous invocation counts sent by the runtime; on by default (see docs/telemetry.md) */
     public function telemetry(bool $enabled = true): static { $this->settings['telemetry'] = $enabled; return $this; }
 

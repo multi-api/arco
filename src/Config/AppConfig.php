@@ -84,6 +84,8 @@ final readonly class AppConfig
         public bool $bundleVariables = false,
         /** true: the web runtime writes one `{"arco":"request",...}` line per HTTP request */
         public bool $accessLog = false,
+        /** true: the functions close their database connections after every request and queue invocation (ARCO_RELEASE_DB_CONNECTIONS) */
+        public bool $releaseDatabaseConnections = false,
         /** false: the runtime sends no anonymous invocation counts (telemetry(false) or ARCO_TELEMETRY_DISABLE=1 at deploy) */
         public bool $telemetry = true,
         /** null: the PHP runtime */
@@ -179,6 +181,7 @@ final readonly class AppConfig
             hasArcoPhp: $hasArcoPhp ?? $this->hasArcoPhp,
             bundleVariables: $this->bundleVariables,
             accessLog: $this->accessLog,
+            releaseDatabaseConnections: $this->releaseDatabaseConnections,
             telemetry: $this->telemetry,
             process: $this->process,
             schedules: $this->schedules,

@@ -95,7 +95,18 @@ final class DeployPipeline
             $storage = self::storageVariables($config);
             return [...self::processQueueVariables($config), ...array_intersect_key($storage, ['ARCO_STORAGE' => true]), ...self::genericTableVariables($config), ...self::tenantVariables($config), ...self::endpointVariables()];
         }
-        return [...self::queueVariables($config), ...self::storageVariables($config), ...self::tableVariables($config), ...self::genericTableVariables($config), ...self::tenantVariables($config), ...self::endpointVariables()];
+        return [...self::queueVariables($config), ...self::storageVariables($config), ...self::tableVariables($config), ...self::genericTableVariables($config), ...self::tenantVariables($config), ...self::endpointVariables(), ...self::databaseVariables($config)];
+    }
+
+    /**
+     * ARCO_RELEASE_DB_CONNECTIONS=1 with releaseDatabaseConnections(): arco-laravel then closes the database
+     * connections after every web request and every queue invocation.
+     *
+     * @return array<string, string>
+     */
+    private static function databaseVariables(AppConfig $config): array
+    {
+        return $config->releaseDatabaseConnections ? ['ARCO_RELEASE_DB_CONNECTIONS' => '1'] : [];
     }
 
     /**

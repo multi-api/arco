@@ -138,7 +138,7 @@ return App::make('shop')
 | An S3 bucket | `storage('<name>', existing: '<bucket>')`. Arco sets `FILESYSTEM_DISK` and `AWS_BUCKET` and never changes an existing bucket: its CORS and lifecycle rules stay as they are |
 | `bref-ssm:/path` or `${ssm:/path}` in a variable | `arco-ssm:/path`, the same parameter, read when the function starts ([Secrets](getting-started.md#secrets)) |
 | Other `provider.environment` values | `variables()`. Drop the ones Arco sets for you (queue, cache, storage variables) |
-| `BREF_BINARY_RESPONSES`, `OCTANE_PERSIST_DATABASE_SESSIONS`, `LOG_STDERR_FORMATTER` and other `BREF_*` variables | Drop them: binary responses are detected per response, the database connection stays open between requests, and logs already go to CloudWatch |
+| `BREF_BINARY_RESPONSES`, `OCTANE_PERSIST_DATABASE_SESSIONS`, `LOG_STDERR_FORMATTER` and other `BREF_*` variables | Drop them: binary responses are detected per response, the database connection stays open between requests (`releaseDatabaseConnections()` closes it after each one), and logs already go to CloudWatch |
 | Lift `server-side-website` `domain` and `certificate` | `domain([...])` and `certificate('<arn>')` ([step 4](#4-move-the-domain)) |
 | Lift `assets` | Nothing: with `domain()` Arco uploads all of `public/` to its own bucket behind the same distribution |
 | Extra layers (`gd`, `imagick`, ...) | The runtime build has a fixed set of extensions; check yours with `arco tinker --execute="dump(extension_loaded('gd'))"` after the first deploy, and use `binary()` with your own build for one it lacks ([Runtime options](configuration.md#runtime-options)) |

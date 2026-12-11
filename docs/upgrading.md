@@ -6,10 +6,18 @@ Upgrade one minor version at a time when you can, read its section below and the
 `multiapi/arco-laravel` release of the same minor, and from 1.0 any 1.x of one works with any 1.x of the other.
 
 ```bash
-composer require --dev multiapi/arco:^0.30
-composer require multiapi/arco-laravel:^0.30
+composer require --dev multiapi/arco:^0.31
+composer require multiapi/arco-laravel:^0.31
 vendor/bin/arco info --env=staging     # validation runs here: errors and deprecations name the fix
 ```
+
+## Upgrading to 0.31.0: releasing database connections
+
+Existing configurations need no change: connections stay open between invocations as before. To close them after every
+request and queue batch (so an Aurora Serverless v2 at 0 ACU can pause while the functions stay warm), upgrade
+`multiapi/arco-laravel` to `^0.31` together with `multiapi/arco` and add `->releaseDatabaseConnections()` to the
+environment or the app (see [Releasing database connections](configuration.md#releasing-database-connections)). An
+older `multiapi/arco-laravel` ignores `ARCO_RELEASE_DB_CONNECTIONS` and keeps the connections open.
 
 ## Upgrading to 0.30.1: the assets bucket name
 

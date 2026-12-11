@@ -124,6 +124,7 @@ The main options:
 | `variables([...])` | preset defaults | Environment variables; values may be secret references |
 | `bundleVariables()` | off | Keep the variables in one S3 object instead of the Lambda environment (4 KB cap per function) |
 | `accessLog()` | off | One JSON line per HTTP request (status, method, path, ms, request id) in the web function's log |
+| `releaseDatabaseConnections()` | off | Close the database connections after every request and queue batch, so an idle Aurora Serverless v2 can pause |
 | `permissions([...])` | — | Extra IAM statements for the function's role |
 | `domain(...)` / `dns(...)` | — | Custom domains and where their DNS zone is |
 | `http(name, routes:, timeout:, memory:, maxInstances:, via:)` | — | A plain Lambda with a public Function URL that serves only the listed routes of the app; `via: 'domain'` serves it through `domain()` instead; Laravel apps only (needs `multiapi/arco-laravel` `^0.27`, `^0.29` for `via: 'domain'`) |

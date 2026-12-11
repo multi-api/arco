@@ -30,6 +30,7 @@ final class ConfigResolver
         'protected' => null,
         'bundleVariables' => false,
         'accessLog' => false,
+        'releaseDatabaseConnections' => false,
         'telemetry' => true,
         'console' => null,
         'scheduler' => null,
@@ -266,6 +267,7 @@ final class ConfigResolver
         $web = self::web($env['settings']['web'] ?? null, $appSettings['web'] ?? null, $cloudSettings['web'] ?? null, $sources, $conflicts);
         $bundleVariables = $setting('bundleVariables') === true;
         $accessLog = $setting('accessLog') === true;
+        $releaseDatabaseConnections = $setting('releaseDatabaseConnections') === true;
         // On unless the setting is false or the shell running the CLI says otherwise (ARCO_TELEMETRY_DISABLE=1).
         $telemetry = $setting('telemetry') !== false && getenv('ARCO_TELEMETRY_DISABLE') !== '1';
         // ARCO_TELEMETRY_DISABLE => '1' in variables() too, so info, the package and the notice agree with the function.
@@ -342,6 +344,7 @@ final class ConfigResolver
             notes: $notes,
             bundleVariables: $bundleVariables,
             accessLog: $accessLog,
+            releaseDatabaseConnections: $releaseDatabaseConnections,
             telemetry: $telemetry,
             process: $process,
             schedules: $schedules,

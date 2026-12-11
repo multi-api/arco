@@ -3,6 +3,22 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.31.0
+
+Released 2026-12-10. Public suffix list refreshed (`VERSION: 2026-12-08_20-45-04_UTC`). Requires
+`multiapi/arco-laravel` ^0.31, which `PackageRequirements` now asks for. The real-AWS end-to-end run was not done
+for this release; e2e on Floci runs in CI.
+
+- **Added:** `releaseDatabaseConnections()` (environment or app level; `releaseDatabaseConnections` in a config layer)
+  closes the app's database connections after every web request and every queue invocation, instead of keeping them
+  open for the next one. A warm function otherwise holds its connection, so a database that pauses when idle (Aurora
+  Serverless v2 with a minimum of 0 ACU) stays awake as long as the function is warm. Arco sets the new variable
+  `ARCO_RELEASE_DB_CONNECTIONS=1` on the functions; `multiapi/arco-laravel` closes the connections in the web
+  function (after Octane's `RequestTerminated`), in event web mode and `http()` functions (after each request) and in
+  the queue workers (after each SQS batch). Off by default: each request that uses the database then opens a new
+  connection. Needs the `multiapi/arco-laravel` of this release; an older one ignores the variable. See
+  [Releasing database connections](docs/configuration.md#releasing-database-connections).
+
 ## 0.30.1
 
 Released 2026-12-07. Public suffix list unchanged (`VERSION: 2026-12-07_07-21-30_UTC`). The real-AWS end-to-end run of

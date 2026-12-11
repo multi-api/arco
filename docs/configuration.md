@@ -122,6 +122,7 @@ rules and `adopt` are in [Config layer](config-layer.md).
 | `console(bool = true, ?int timeout, ?int memory)` | off | Deploy the console function (`arco command`, `arco tinker`, `deployCommands()`); `console(false)` deletes an existing one on the next deploy; a scheduler implies it. `timeout:` is in seconds (3 to 900, default 900), `memory:` in MB (128 to 10240, default 2048); giving either also turns the console on |
 | `scheduler(int\|false)` | off | Run Laravel's `schedule:run` every N minutes (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 or 60), aligned to the UTC clock; needs the console, which it turns on |
 | `accessLog(bool = true)` | off | One JSON line per HTTP request in the web function's log, written by the runtime for every request, static files and requests Laravel never sees included (see [Access log](#access-log)); `accessLog(false)` at environment level clears an app-level one |
+| `releaseDatabaseConnections(bool = true)` | off | Close the database connections after every web request and every queue invocation, so a database that pauses when idle (Aurora Serverless v2 at 0 ACU) can pause while the functions stay warm (see [Releasing database connections](#releasing-database-connections)); `releaseDatabaseConnections(false)` at environment level clears an app-level one |
 | `telemetry(bool = true)` | on | Anonymous invocation counts sent by the runtime: kind, Arco version, region and a count, nothing that identifies you or the app (see [Telemetry](telemetry.md)); `telemetry(false)` turns them off, as do `ARCO_TELEMETRY_DISABLE=1` in the shell that runs `arco deploy` and `'ARCO_TELEMETRY_DISABLE' => '1'` in `variables()` |
 | `logRetention(int\|false)` | 30 | Days CloudWatch keeps the web, console, queue worker and HTTP function logs (1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653); `false` = never expire; not set = 30 days |
 | `protected(bool = true)` | on for `production` | Ask for confirmation before `arco tinker`, `arco command`, `arco remove` and `arco queue:dlq --redrive`; `--yes` answers it, and without a terminal it is required (CI: `arco command "migrate --force" --env=production --no-interaction --yes`). Deploy commands (`deployCommands()`, `arco deploy --migrate`) are not asked. `protected(false)` turns it off |
@@ -537,6 +538,28 @@ keep 30 days (before 0.9 Arco left them alone, so logs never expired: set `->log
 names that form (`deploy.log_retention_default_json`). Allowed days are the ones CloudWatch
 accepts (1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922,
 3288, 3653).
+
+### Releasing database connections
+
+A warm Lambda function keeps its PHP process, and with it the app's database connections, from one request or queue
+invocation to the next. That saves a connect per request, but an open connection keeps a database that pauses when idle
+awake: Aurora Serverless v2 with a minimum capacity of 0 ACU never pauses while a warm web or queue worker function
+holds a connection to it, even when nothing runs a query.
+
+`->releaseDatabaseConnections()` closes them instead:
+
+```php
+->environment('staging', fn (Environment $env) => $env->releaseDatabaseConnections())
+```
+
+- Arco sets `ARCO_RELEASE_DB_CONNECTIONS=1` on the functions; a value of your own in `variables()` wins.
+- `multiapi/arco-laravel` closes every connection the app opened: in the web function after each request (Octane's
+  `RequestTerminated` event), in event web mode and `http()` functions after each request, and in the queue workers
+  after each SQS batch. The console function runs each command in its own process, which closes them when it ends.
+- Laravel opens the connection again on the next query, so the app needs no change. The cost is one connect (and TLS
+  handshake, if the connection uses it) per request or batch that touches the database.
+- Something else that keeps querying the database, such as a scheduled command that runs every minute, still keeps it
+  awake: Aurora pauses only after `SecondsUntilAutoPause` with no connection at all.
 
 ### Access log
 
