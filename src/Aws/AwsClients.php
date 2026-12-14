@@ -212,16 +212,24 @@ final class AwsClients
      * In a region without Lambda Web Functions (Arco::EVENT_ONLY_REGIONS) the client sends nothing: every call fails
      * with ResourceNotFoundException, so the reads an event mode deploy makes (is there a Web Function by this name?)
      * find none instead of failing with AWS's 403. The validator keeps function mode out of those regions.
+     *
+     * The refusal is an init middleware, first in the client's handler list, so no command reaches the HTTP layer.
+     * A `handler` passed to createLambdaWeb() (0.32.0 to 0.34.0) was not used by the SDK: the request left.
      */
     public function lambdaWeb(): LambdaWebClient
     {
+        $client = $this->sdk->createLambdaWeb();
         if (Arco::hasWebFunctions($this->region)) {
-            return $this->sdk->createLambdaWeb();
+            return $client;
         }
         $region = $this->region;
-        return $this->sdk->createLambdaWeb(['handler' => static fn (CommandInterface $command): PromiseInterface => Create::rejectionFor(
-            new AwsException("Lambda Web Functions is not available in $region.", $command, ['code' => 'ResourceNotFoundException']),
-        )]);
+        $client->getHandlerList()->prependInit(
+            static fn (callable $next): callable => static fn (CommandInterface $command): PromiseInterface => Create::rejectionFor(
+                new AwsException("Lambda Web Functions is not available in $region.", $command, ['code' => 'ResourceNotFoundException']),
+            ),
+            'arco.no_web_functions',
+        );
+        return $client;
     }
     /** Lambda Core API: network connectors (vpc()). */
     public function lambdaCore(): LambdaCoreClient { return $this->sdk->createLambdaCore(); }
