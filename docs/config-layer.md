@@ -289,6 +289,9 @@ without it. `adopt` is not an option of the resolved schedule: `info --resources
   `cloud` if every domain comes from the layer.
   An HTTP function's Lambda (`<app>-<env>-http-<name>`) carries its entry's `source` and `{routes, timeout, memory,
   maxInstances, via}`, like the `http` item of `config`.
+  Event web mode's function (`<app>-<env>-web`) carries where `web()` comes from (`arco.php`, `cloud` or `default`)
+  and `{mode, memory, warm, requestsPerProcess}`, so a layer's writer can leave an `arco.php` `web()` alone. Left
+  over after a switch back to the Web Function, it is `default` with `null` options.
   The console function reports the stored value: `console: null` when only the scheduler turns the console on.
 - `variables`: `[{"name", "source"}]`, sorted by name. Never values.
 - `config`: every item the resolved configuration declares, deployed or not, `[{kind, name, source, options}]` with

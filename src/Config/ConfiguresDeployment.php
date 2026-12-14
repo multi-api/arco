@@ -15,6 +15,8 @@ trait ConfiguresDeployment
     private ?array $domains = null;
     /** @var list<string>|null */
     private ?array $deployCommands = null;
+    /** @var list<string>|null */
+    private ?array $layers = null;
     /** @var array<string, array<string, mixed>|false> */
     private array $queues = [];
     /** @var array<string, array<string, mixed>|false> */
@@ -100,6 +102,21 @@ trait ConfiguresDeployment
     public function deployCommands(array $commands): static
     {
         $this->deployCommands = $commands;
+        return $this;
+    }
+
+    /**
+     * Lambda layers (layer version ARNs, `arn:aws:lambda:<region>:<account>:layer:<name>:<version>`) for the classic
+     * functions: the console, the queue workers, the http() functions and the event mode web function, in this order
+     * on each. Not the web function in the default mode: Web Functions take no layers. A call replaces the list; an
+     * environment's list replaces the app's, [] clears it. At most 5, in the app's region, built for arm64 or for any
+     * architecture.
+     *
+     * @param list<string> $arns
+     */
+    public function layers(array $arns): static
+    {
+        $this->layers = $arns;
         return $this;
     }
 
@@ -374,7 +391,7 @@ trait ConfiguresDeployment
     /**
      * `tables` only when table() was called, so configurations without it keep their shape.
      *
-     * @return array{settings: array<string, string|int|bool|array<string, string|int|false|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>}
+     * @return array{settings: array<string, string|int|bool|array<string, string|int|false|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>, layers?: list<string>}
      */
     protected function deploymentArray(): array
     {
@@ -389,6 +406,7 @@ trait ConfiguresDeployment
             'storage' => $this->storage,
             ...($this->tables === [] ? [] : ['tables' => $this->tables]),
             ...($this->http === [] ? [] : ['http' => $this->http]),
+            ...($this->layers === null ? [] : ['layers' => $this->layers]),
         ];
     }
 }

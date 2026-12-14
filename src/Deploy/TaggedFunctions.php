@@ -10,7 +10,7 @@ use Multiapi\Arco\Deploy\Domains\Aws;
 final class TaggedFunctions
 {
     /**
-     * The function settings both kinds send: role, size, timeout, variables (empty ones dropped), KMS key and VPC.
+     * The function settings both kinds send: role, size, timeout, variables (empty ones dropped), KMS key, layers and VPC.
      *
      * @param array<string, string> $variables
      * @return array<string, mixed>
@@ -27,6 +27,10 @@ final class TaggedFunctions
         ];
         if ($config->kmsKey !== null) {
             $settings['KMSKeyArn'] = $config->kmsKey;
+        }
+        if ($config->layers !== []) {
+            // An update without Layers leaves the function's; LambdaFunction::deployAll() clears removed ones.
+            $settings['Layers'] = $config->layers;
         }
         if (RevisionFactory::usesVpc($config) && $config->vpc !== null) {
             $settings['VpcConfig'] = ['SubnetIds' => $config->vpc->subnets, 'SecurityGroupIds' => $config->vpc->securityGroups];

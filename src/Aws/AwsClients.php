@@ -10,7 +10,10 @@ use Aws\CloudWatchLogs\CloudWatchLogsClient;
 use Aws\DynamoDb\DynamoDbClient;
 use Aws\Ec2\Ec2Client;
 use Aws\EventBridge\EventBridgeClient;
+use Aws\CommandInterface;
 use Aws\Credentials\CredentialProvider;
+use Aws\Exception\AwsException;
+use GuzzleHttp\Promise\PromiseInterface;
 use Aws\Credentials\Credentials;
 use Aws\Credentials\CredentialSources;
 use Aws\Exception\CredentialsException;
@@ -205,7 +208,21 @@ final class AwsClients
     public function sts(): StsClient { return $this->sdk->createSts(); }
     public function s3(): S3Client { return $this->sdk->createS3(); }
     public function iam(): IamClient { return $this->sdk->createIam(); }
-    public function lambdaWeb(): LambdaWebClient { return $this->sdk->createLambdaWeb(); }
+    /**
+     * In a region without Lambda Web Functions (Arco::EVENT_ONLY_REGIONS) the client sends nothing: every call fails
+     * with ResourceNotFoundException, so the reads an event mode deploy makes (is there a Web Function by this name?)
+     * find none instead of failing with AWS's 403. The validator keeps function mode out of those regions.
+     */
+    public function lambdaWeb(): LambdaWebClient
+    {
+        if (Arco::hasWebFunctions($this->region)) {
+            return $this->sdk->createLambdaWeb();
+        }
+        $region = $this->region;
+        return $this->sdk->createLambdaWeb(['handler' => static fn (CommandInterface $command): PromiseInterface => Create::rejectionFor(
+            new AwsException("Lambda Web Functions is not available in $region.", $command, ['code' => 'ResourceNotFoundException']),
+        )]);
+    }
     /** Lambda Core API: network connectors (vpc()). */
     public function lambdaCore(): LambdaCoreClient { return $this->sdk->createLambdaCore(); }
     /** @param array<string, mixed> $overrides extra client config (invocations disable retries and raise the HTTP timeout) */

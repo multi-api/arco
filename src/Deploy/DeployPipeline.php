@@ -517,6 +517,10 @@ final class DeployPipeline
 
             // Before any AWS change: the behaviors of via: 'domain' functions and the preset's cached paths share one distribution.
             self::checkHttpViaDomain($config, $preset instanceof CachesPaths ? $preset->cachedPaths() : []);
+            if ($console !== null && $config->layers !== []) {
+                // Before any AWS change, read-only: the layers exist, run on arm64 and fit with the console zip.
+                $deployer->checkLayers($config, $console->package->bytes, $onStep(...));
+            }
             // Before any AWS change: resources addressed by name must belong to this app and environment.
             $deployer->checkOwnership($config, $onStep(...));
             // Read-only too: a layer entry with `adopt` whose resource is not provably this environment's.

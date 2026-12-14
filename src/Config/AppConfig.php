@@ -104,6 +104,12 @@ final readonly class AppConfig
          * @var list<string>
          */
         public array $declaredEnvironments = [],
+        /**
+         * layers(): Lambda layer version ARNs for the classic functions, in order
+         *
+         * @var list<string>
+         */
+        public array $layers = [],
     ) {
     }
 
@@ -189,6 +195,7 @@ final readonly class AppConfig
             http: $this->http,
             web: $this->web,
             declaredEnvironments: $this->declaredEnvironments,
+            layers: $this->layers,
         );
     }
 

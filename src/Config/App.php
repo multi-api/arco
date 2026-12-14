@@ -43,7 +43,7 @@ final class App
 
     /**
      * Read by Arco's config loader. The shape of one environment (an entry of `environments`, as
-     * Environment::toArray() gives it) minus `runtime` and `deployCommands` is the public contract of the
+     * Environment::toArray() gives it) minus `runtime`, `deployCommands` and `layers` is the public contract of the
      * config layer (docs/config-layer.md, "Config layer"); the rest of this array is internal and may change.
      *
      * @return array<string, mixed>
@@ -66,6 +66,7 @@ final class App
             'storage' => $deployment['storage'],
             ...(isset($deployment['tables']) ? ['tables' => $deployment['tables']] : []),
             ...(isset($deployment['http']) ? ['http' => $deployment['http']] : []),
+            ...(isset($deployment['layers']) ? ['layers' => $deployment['layers']] : []),
             'environments' => array_map(fn (Environment $e) => $e->toArray(), $this->environments),
         ];
     }

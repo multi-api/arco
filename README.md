@@ -198,7 +198,7 @@ Messages are in English or Spanish (`--lang=es` or `ARCO_LANG=es`).
 ## Limits (of Lambda Web Functions)
 
 - 2 vCPU and 2 GB per instance, 512 MB unzipped package, 512 MB `/tmp`, arm64 only
-- Regions: us-east-1, us-east-2, us-west-2, ap-northeast-1, eu-west-1
+- Regions: us-east-1, us-east-2, us-west-2, ap-northeast-1, eu-west-1, and sa-west-1 with `web('event')` only (no Lambda Web Functions there)
 - The console function (commands, tinker, scheduler) is opt-in and a classic Lambda function: 250 MB
   unzipped package, with a static PHP CLI instead of the FrankenPHP binary
 - The queue workers are classic Lambda functions running the console package (250 MB unzipped), one per

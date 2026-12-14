@@ -93,7 +93,7 @@ final class ConfigResolver
      */
     public static function resolve(array $raw, string $environment, ?ConfigLayer $layer = null): AppConfig
     {
-        /** @var array<string, array{settings: array<string, mixed>, variables: array<string, string>, runtime: array<string, mixed>, permissions?: list<array<string, mixed>>, domains?: list<string>|null, deployCommands?: list<string>|null, queues?: array<string, array<string, mixed>|false>, schedules?: array<string, array<string, mixed>|false>, storage?: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>}> $environments */
+        /** @var array<string, array{settings: array<string, mixed>, variables: array<string, string>, runtime: array<string, mixed>, permissions?: list<array<string, mixed>>, domains?: list<string>|null, deployCommands?: list<string>|null, queues?: array<string, array<string, mixed>|false>, schedules?: array<string, array<string, mixed>|false>, storage?: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>, layers?: list<string>}> $environments */
         $environments = $raw['environments'] ?? [];
         if ($layer !== null) {
             if ($layer->environment !== $environment) {
@@ -224,6 +224,10 @@ final class ConfigResolver
         $appCommands = $raw['deployCommands'] ?? null;
         $envCommands = $env['deployCommands'] ?? null;
         $sources['deployCommands'] = $envCommands !== null ? 'environment' : ($appCommands !== null ? 'app' : 'default');
+        /** @var list<string>|null $appLayers */
+        $appLayers = $raw['layers'] ?? null;
+        $envLayers = $env['layers'] ?? null;
+        $sources['layers'] = $envLayers !== null ? 'environment' : ($appLayers !== null ? 'app' : 'default');
         /** @var array<string, array<string, mixed>|false> $appQueues */
         $appQueues = $raw['queues'] ?? [];
         $envQueues = self::normalizedQueues($env['queues'] ?? []);
@@ -352,6 +356,7 @@ final class ConfigResolver
             http: $http,
             web: $web,
             declaredEnvironments: is_array($raw['environments'] ?? null) ? array_map('strval', array_keys($raw['environments'])) : [],
+            layers: $envLayers ?? $appLayers ?? [],
         );
 
         return $config;

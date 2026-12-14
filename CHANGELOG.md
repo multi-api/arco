@@ -3,6 +3,42 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.32.0
+
+Released 2026-12-14. Public suffix list refreshed (`VERSION: 2026-12-12_19-33-27_UTC`). Upgrade `multiapi/arco-laravel`
+to `^0.32` too: `SES_REGION` is in it, and `arco init` and the deploy check now ask for `^0.32`. The real-AWS
+end-to-end run was not done for this release; e2e on Floci runs in CI.
+
+- **Added:** in `info --resources --json`, event web mode's function (`<app>-<env>-web`) carries the `source` of
+  `web()` (`arco.php`, `cloud` or `default`) and its options `{mode, memory, warm, requestsPerProcess}`; it was always
+  `default`. A config layer's writer (Arco Cloud) can then tell a `web()` declared in `arco.php`.
+- **Added:** region `sa-west-1` (South America, Chile), in event web mode only: AWS has no Lambda Web Functions there
+  (checked 2026-12-13), so the web must be `web('event')` (Laravel apps). The validator refuses the region in
+  `function` mode with the new error `validation.region_event_only`; `arco init --region=sa-west-1` writes
+  `->web('event')`. New `Arco::EVENT_ONLY_REGIONS`, `Arco::regions()` and `Arco::hasWebFunctions()`; `Arco::REGIONS`
+  still lists the Web Functions regions only. In such a region the deploy sends no Lambda Web Functions request: the
+  reads that look for a Web Function by name find none. Lambda function URLs are missing there too, so `http()`
+  functions are refused in that region (`validation.region_http`). Aurora DSQL, SES and X-Ray Transaction Search are not
+  in sa-west-1 either.
+- **Added:** `multiapi/arco-laravel` reads `SES_REGION` and sets `services.ses.region` from it, so an app in a region
+  without SES (`sa-west-1`) sends mail through another region's SES (see [Sending mail with SES](docs/configuration.md#sending-mail-with-ses)).
+- **Changed:** `validation.region` and `init.invalid_region` now say Arco does not deploy to the region (rather than
+  that it lacks Web Functions) and list every supported region.
+
+- **Added:** `layers([...])` in `arco.php`, at app or environment level, attaches your own Lambda layers (layer version
+  ARNs) to the console, the queue workers, the `http()` functions and the event mode web function; the Web Function
+  takes no layers. An environment's list replaces the app's, `layers([])` clears it, and removing `layers()` takes them
+  off on the next deploy; a rollback restores each version's own layers. The validator refuses an entry that is not a
+  layer version ARN (`validation.layer_arn`), one in another region (`validation.layer_region`), two versions of one
+  layer (`validation.layer_duplicate`) and more than 5 (`validation.layers_too_many`), and warns that the Web Function
+  does not get them (`validation.layers_not_on_web_function`). Before any change, the deploy reads each layer
+  (`lambda:GetLayerVersion`, new in the deploy profile's permissions) and stops on a missing one
+  (`deploy.layer_not_found`), one it may not read (`deploy.layer_denied`), one not built for arm64
+  (`deploy.layer_architecture`), or when the console package plus the layers' zipped size is over 250 MB
+  (`deploy.layers_too_large`); a layer that lists no architecture gets the warning step `deploy.layer_no_architecture`.
+  Bref's PHP extension layers are NTS builds and do not work with Arco's ZTS PHP. See
+  [Lambda layers](docs/configuration.md#lambda-layers).
+
 ## 0.31.2
 
 Released 2026-12-11. Public suffix list unchanged (`VERSION: 2026-12-08_20-45-04_UTC`). Upgrade `multiapi/arco-laravel`

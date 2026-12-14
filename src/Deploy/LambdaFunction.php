@@ -44,7 +44,7 @@ final class LambdaFunction
     /**
      * Creates or updates the function with the code and publishes a version. $settings are the
      * parameters shared by create and update (Role, Description, MemorySize, EphemeralStorage, Timeout,
-     * Environment, KMSKeyArn when set).
+     * Environment, KMSKeyArn and Layers when set).
      *
      * @param array<string, mixed> $settings
      * @param array{S3Bucket: string, S3Key: string, S3ObjectVersion?: string}|array{ZipFile: string} $code
@@ -98,6 +98,7 @@ final class LambdaFunction
         $all = [];
         $existing = [];
         $reconfigure = [];
+        $clearLayers = [];
         foreach ($deploys as $deploy) {
             $all[$deploy->name] = $deploy->function;
             $current = $deploy->function->get($deploy->name);
@@ -106,6 +107,10 @@ final class LambdaFunction
                 // Read before the code update, which leaves the configuration as it is.
                 if ($deploy->roleJustCreated || ! self::configured($current, $deploy->settings)) {
                     $reconfigure[$deploy->name] = $deploy->function;
+                }
+                // layers() removed from arco.php: an update without Layers would leave them on the function.
+                if (! isset($deploy->settings['Layers']) && self::layerArns($current['Layers'] ?? null) !== []) {
+                    $clearLayers[$deploy->name] = true;
                 }
             }
         }
@@ -135,8 +140,10 @@ final class LambdaFunction
                 continue;
             }
             $function = $deploy->function;
-            // An empty KMSKeyArn puts back the AWS managed key when kmsKey() was removed from arco.php.
-            LambdaHelpers::retryRolePropagation($sleeper, $deploy->roleJustCreated, self::ROLE_ERRORS, fn () => $function->execute('UpdateFunctionConfiguration', ['FunctionName' => $deploy->name, ...$deploy->settings + ['KMSKeyArn' => '']]));
+            // An empty KMSKeyArn puts back the AWS managed key when kmsKey() was removed from arco.php; an empty
+            // Layers takes off the layers of a function that has some when layers() was.
+            $reset = ['KMSKeyArn' => '', ...(isset($clearLayers[$deploy->name]) ? ['Layers' => []] : [])];
+            LambdaHelpers::retryRolePropagation($sleeper, $deploy->roleJustCreated, self::ROLE_ERRORS, fn () => $function->execute('UpdateFunctionConfiguration', ['FunctionName' => $deploy->name, ...$deploy->settings + $reset]));
         }
         self::waitAll($sleeper, $reconfigure);
 
@@ -156,15 +163,15 @@ final class LambdaFunction
 
     /**
      * Whether UpdateFunctionConfiguration with $settings would change nothing on a function whose
-     * GetFunctionConfiguration is $current: every setting Arco sends is compared, with the KMSKeyArn
-     * reset deployAll() adds. A setting it does not know how to compare counts as a change.
+     * GetFunctionConfiguration is $current: every setting Arco sends is compared, with the KMSKeyArn and
+     * Layers resets deployAll() adds. A setting it does not know how to compare counts as a change.
      *
      * @param array<string, mixed> $current
      * @param array<string, mixed> $settings
      */
     public static function configured(array $current, array $settings): bool
     {
-        foreach ($settings + ['KMSKeyArn' => ''] as $key => $wanted) {
+        foreach ($settings + ['KMSKeyArn' => '', 'Layers' => []] as $key => $wanted) {
             $have = $current[$key] ?? null;
             $same = match ($key) {
                 'Role', 'Description', 'MemorySize', 'Timeout' => $have !== null && $have === $wanted,
@@ -173,6 +180,8 @@ final class LambdaFunction
                 'EphemeralStorage' => is_array($have) && is_array($wanted) && ($have['Size'] ?? null) === ($wanted['Size'] ?? false),
                 'Environment' => is_array($wanted) && self::sameVariables($have, $wanted),
                 'VpcConfig' => is_array($wanted) && self::sameVpc($have, $wanted),
+                // Order matters: a later layer's files overwrite an earlier one's.
+                'Layers' => is_array($wanted) && self::layerArns($have) === array_values($wanted),
                 default => false,
             };
             if (! $same) {
@@ -197,6 +206,20 @@ final class LambdaFunction
         ksort($variables);
         ksort($want);
         return $variables === $want;
+    }
+
+    /**
+     * The layer version ARNs of a configuration's Layers ([{Arn, CodeSize, ...}]), in order; [] without any.
+     *
+     * @return list<string>
+     */
+    private static function layerArns(mixed $layers): array
+    {
+        $arns = [];
+        foreach (is_array($layers) ? $layers : [] as $layer) {
+            $arns[] = is_array($layer) && is_string($layer['Arn'] ?? null) ? $layer['Arn'] : '';
+        }
+        return $arns;
     }
 
     /** @param array<mixed> $wanted ['SubnetIds' => [...], 'SecurityGroupIds' => [...]] */

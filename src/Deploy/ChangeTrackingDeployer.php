@@ -44,6 +44,11 @@ final class ChangeTrackingDeployer implements Deployer
     }
 
     /** Read-only: not a change. */
+    public function checkLayers(AppConfig $config, int $packageBytes, Closure $onStep): void
+    {
+        $this->inner->checkLayers($config, $packageBytes, $onStep);
+    }
+
     public function checkAdoptions(AppConfig $config, Closure $onStep): void
     {
         $this->inner->checkAdoptions($config, $onStep);

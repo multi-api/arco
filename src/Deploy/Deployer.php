@@ -22,6 +22,16 @@ interface Deployer
     public function checkOwnership(AppConfig $config, Closure $onStep): void;
 
     /**
+     * Before checkOwnership() and any change, read-only, only with layers(): reads each layer version (LayerCheck)
+     * and refuses one that is missing, unreadable, built only for other architectures than arm64, or that with
+     * $packageBytes (the console zip, which every classic function runs) is provably over Lambda's 250 MB.
+     *
+     * @param Closure(string, array<string, string|int>): void $onStep
+     * @throws DeployException deploy.layer_not_found, deploy.layer_denied, deploy.layer_architecture, deploy.layers_too_large
+     */
+    public function checkLayers(AppConfig $config, int $packageBytes, Closure $onStep): void;
+
+    /**
      * Right after checkOwnership() and before any change, read-only: checks each queue, bucket and table()
      * table of a config layer entry with `adopt: true` that the resources stack does not own. One whose
      * resource exists under its name must be tagged for this app and environment, or the deploy is refused

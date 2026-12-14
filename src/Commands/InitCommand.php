@@ -90,14 +90,14 @@ final class InitCommand extends ArcoCommand
         }
         $region = $input->getOption('region');
         if (! is_string($region) || $region === '') {
-            $answer = $io->choice($this->t('init.ask_region'), Arco::REGIONS, 'us-east-1');
+            $answer = $io->choice($this->t('init.ask_region'), Arco::regions(), 'us-east-1');
             $region = is_string($answer) ? $answer : 'us-east-1';
         }
         /** @var list<string> $environments */
         $environments = array_values(array_unique(array_filter((array) $input->getOption('env'), 'is_string')));
 
-        if (! in_array($region, Arco::REGIONS, true)) {
-            $io->error($this->t('init.invalid_region', ['region' => $region, 'regions' => implode(', ', Arco::REGIONS)]));
+        if (! in_array($region, Arco::regions(), true)) {
+            $io->error($this->t('init.invalid_region', ['region' => $region, 'regions' => implode(', ', Arco::regions())]));
             return self::FAILURE;
         }
         foreach ($environments as $environment) {
@@ -523,6 +523,10 @@ final class InitCommand extends ArcoCommand
         $php = "<?php\n\nuse Multiapi\\Arco\\Config\\App;\nuse Multiapi\\Arco\\Config\\Environment;\n";
         $php .= ($phpMinor === null ? '' : "use Multiapi\\Arco\\Config\\Runtime;\n") . "\n";
         $php .= 'return App::make(' . var_export($name, true) . ")\n    ->region(" . var_export($region, true) . ')';
+        if (! Arco::hasWebFunctions($region)) {
+            // No Lambda Web Functions there: the web runs behind an API Gateway HTTP API.
+            $php .= "\n    ->web('event')";
+        }
         if ($phpMinor !== null) {
             // A new PHP minor is opt-in: the app stays on this one until arco.php says otherwise.
             $php .= "\n    ->runtime(fn (Runtime \$r) => \$r->php(" . var_export($phpMinor, true) . '))';

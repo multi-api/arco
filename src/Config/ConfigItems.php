@@ -155,8 +155,15 @@ final class ConfigItems
     /** @return array{source: ?string, options: ?array<string, mixed>} */
     private static function function(AppConfig $config, string $name): array
     {
-        if ($name === $config->functionName() || $name === $config->webFunctionName()) {
+        if ($name === $config->functionName()) {
             return ['source' => 'default', 'options' => null];
+        }
+        // Event web mode's function: where web() came from (arco.php, the config layer or the default), so a config
+        // layer's writer can tell a web() it must leave alone. A leftover of a switch back to the Web Function: Arco's.
+        if ($name === $config->webFunctionName()) {
+            return $config->web->isEvent()
+                ? self::found(self::source($config, 'web'), self::webOptions($config))
+                : ['source' => 'default', 'options' => null];
         }
         if ($name === $config->consoleFunctionName()) {
             return $config->consoleEnabled() ? self::found(self::consoleSource($config), self::consoleOptions($config)) : self::none();
@@ -239,6 +246,12 @@ final class ConfigItems
     private static function scheduleOptions(ScheduleConfig $schedule): array
     {
         return ['every' => $schedule->every, 'route' => $schedule->route(), 'timeout' => $schedule->timeout];
+    }
+
+    /** @return array<string, mixed> */
+    private static function webOptions(AppConfig $config): array
+    {
+        return ['mode' => $config->web->mode, 'memory' => $config->web->memory, 'warm' => $config->web->warm, 'requestsPerProcess' => $config->web->requestsPerProcess];
     }
 
     /** @return array<string, mixed> */

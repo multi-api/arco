@@ -108,7 +108,11 @@ For every secret-like key in `.env` (`APP_KEY`, `*_KEY`, `*_SECRET`, `*_PASSWORD
 or `""` (nothing to store) and all `AWS_*` keys (Lambda reserves them, and the execution role
 replaces static credentials).
 
-Supported regions: us-east-1, us-east-2, us-west-2, ap-northeast-1, eu-west-1.
+Supported regions: us-east-1, us-east-2, us-west-2, ap-northeast-1, eu-west-1, and sa-west-1 (Chile) in event web
+mode only. sa-west-1 has no Lambda Web Functions, so the web runs as a classic function behind an API Gateway HTTP API
+(`web('event')`, Laravel apps only; see [Event web mode](configuration.md#event-web-mode)): `init` writes `->web('event')` for it, and
+the validator refuses the region without it (`validation.region_event_only`). Lambda function URLs are missing there
+too, so `http()` functions are refused (`validation.region_http`). Aurora DSQL is not offered there either.
 
 ### What `init` detects and asks
 
@@ -145,7 +149,7 @@ does not list under `packages` (`packages-dev` is not deployed), prints one line
 
 ```
 Install the Composer packages these features need before deploying:
-  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.31
+  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.32
 ```
 
 Versions are not compared here; `arco deploy` checks them in the built package. Without a `composer.lock`
@@ -880,6 +884,11 @@ A deploy role (like the one of Arco's own end-to-end run, in a dedicated test ac
 - for HTTP functions (only when `arco.php` or the config layer has `http()`; see
   [Permissions for HTTP functions](#permissions-for-http-functions))
 - for event web mode (only with `web('event')`; see [Permissions for event web mode](#permissions-for-event-web-mode))
+- for Lambda layers (only when `arco.php` has `layers()`): `lambda:GetLayerVersion` on each layer version
+  (`arn:aws:lambda:<region>:<account>:layer:<name>:<version>`, or `arn:aws:lambda:*:*:layer:*:*`). The deploy reads
+  each layer before any change, and Lambda requires it again to attach the layer. A private layer of another account
+  also needs its owner to grant your account access (`aws lambda add-layer-version-permission`); see
+  [Lambda layers](configuration.md#lambda-layers)
 
 For your own apps, scope the SSM resource to your parameters and add Secrets Manager read access
 if you use `arco-secret:` references. If a permission is missing, Arco reports which operation
@@ -1465,6 +1474,8 @@ deploys several apps, list one resource per app.
 ]
 ```
 
+- **Layers.** With `layers()`, add `lambda:GetLayerVersion` on the layer versions you use: a read on another
+  resource type (`...:layer:<name>:<version>`), which the `<app>-*` function scope does not cover.
 - **The function ARNs.** The console, the workers and the HTTP functions are classic Lambda functions,
   `arn:aws:lambda:<region>:<account>:function:<name>`; their versions and the `live` alias add `:<qualifier>`,
   which `<app>-*` covers (in IAM `*` also matches `:`). The Web Function is another resource type: Arco calls the

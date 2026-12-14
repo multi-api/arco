@@ -421,6 +421,14 @@ final class AwsDeployer implements Deployer
         return ($stack['tags']['arco:app'] ?? null) === $config->app && ($stack['tags']['arco:environment'] ?? null) === $config->environment;
     }
 
+    public function checkLayers(AppConfig $config, int $packageBytes, Closure $onStep): void
+    {
+        if ($config->layers === []) {
+            return;
+        }
+        (new LayerCheck($this->aws->lambda()))->check($config->layers, $packageBytes, $onStep);
+    }
+
     public function checkAdoptions(AppConfig $config, Closure $onStep): void
     {
         if (! self::adopts($config)) {

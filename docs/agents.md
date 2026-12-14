@@ -515,7 +515,7 @@ an environment).
 | Method | Notes |
 |---|---|
 | `App::make(string $name)` | Lowercase letters, digits, hyphens, starting with a letter; `<app>-<env>` at most 56 characters; must not end in `-console`, `-resources`, `-scheduler`, `-host` or contain `-queue-`, nor give `<app>-<env>` a `-http-` after a hyphen (`shop-prod-http-x`) |
-| `region(string)` | Required. One of `us-east-1`, `us-east-2`, `us-west-2`, `ap-northeast-1`, `eu-west-1`. Cannot change for a deployed environment (`deploy.region_changed`): use a new environment name instead |
+| `region(string)` | Required. One of `us-east-1`, `us-east-2`, `us-west-2`, `ap-northeast-1`, `eu-west-1`, or `sa-west-1` with `web('event')` (no Lambda Web Functions there). Cannot change for a deployed environment (`deploy.region_changed`): use a new environment name instead |
 | `environment(string $name, ?callable $configure)` | Environment names follow the app name rules |
 | `exclude(array)` / `include(array)` | Packaging globs anchored at the project root (`docs/**`, `**/*.log`); `.env*` can never be included |
 
@@ -541,6 +541,7 @@ an environment).
 | `role(string $arn)` | managed role | Your own execution role; then you add every permission Arco would have added |
 | `permissionsBoundary(string\|false $arn)` | unset | Boundary on the managed role; overridden by `--permissions-boundary` > `ARCO_PERMISSIONS_BOUNDARY`; not with `role()` |
 | `kmsKey(string $arn)` | unset | KMS key for the revision |
+| `layers(array $arns)` | none | Lambda layer version ARNs (`arn:aws:lambda:<region>:<account>:layer:<name>:<version>`) on the console, workers, HTTP functions and event mode web function, not on the Web Function; at most 5, app's region, arm64. A call replaces the list; an environment's replaces the app's, `layers([])` clears it. Bref's PHP extension layers do not work (NTS); use language-agnostic extensions. No CLI command and not in the config layer: edit `arco.php`. See [Lambda layers](configuration.md#lambda-layers) |
 | `profile(string)` | unset | AWS profile for the environment (else `.arco/local.php`) |
 | `console(bool $enabled = true, ?int $timeout = null, ?int $memory = null)` | off | Console function; `timeout:` 3 to 900 (900), `memory:` 128 to 10240 MB (2048). `console(false)` deletes it on the next deploy |
 | `deployCommands(array)` | `[]` | Artisan command lines (Laravel: `'migrate --force'`, never `'php artisan migrate'`) or script lines (plain PHP), run on the new console version before traffic moves; needs the console |
@@ -764,7 +765,8 @@ Two different identities matter:
   [queues](getting-started.md#permissions-for-queues),
   [storage and tables](getting-started.md#permissions-for-storage-and-tables),
   [custom domains](getting-started.md#permissions-for-custom-domains), [VPC](getting-started.md#permissions-for-vpc),
-  [event web mode](getting-started.md#permissions-for-event-web-mode)
+  [event web mode](getting-started.md#permissions-for-event-web-mode),
+  `lambda:GetLayerVersion` for [`layers()`](configuration.md#lambda-layers)
   and [enforcing a permissions boundary](getting-started.md#enforcing-a-permissions-boundary). In short: Lambda Web
   Function actions, IAM role actions on `role/arco-*`, S3 on `arco-*`, SSM on `parameter/<app>/*`, CloudWatch Logs,
   `sts:GetCallerIdentity`, the console/worker Lambda actions, EventBridge for the scheduler, `tag:GetResources`,
@@ -837,10 +839,14 @@ not. The most common ones:
 | `validation.queue_route_php`, `validation.schedules_php` | A queue `route` or `schedules` in a PHP app | Remove them; PHP apps use `scheduler()` |
 | `config.layer_adopt_waiting` (note) | A layer `adopt: true` entry waits because `arco.php` or `arco.json` (`file`) still declares the name | Remove the name from that file |
 | `config.removed_*`, `config.changed_*` | API removed or renamed in 0.9 | Apply the replacement the message gives ([Upgrading](upgrading.md)) |
+| `validation.region_http` | `http()` functions in `sa-west-1`, which has no Lambda function URLs | Remove the `http()` functions (their routes go back to the web) or pick another region |
+| `validation.region_event_only` | `region('sa-west-1')` (no Lambda Web Functions there) with the web in `function` mode | Add `->web('event')` (Laravel apps only), or pick a Web Functions region |
 | `validation.*` | A value out of range or a bad name (`validation.region`, `validation.timeout`, `validation.queue_name`, `validation.bucket_name_length`, `validation.vpc_id`, ...) | The message names the rule; fix the value in `arco.php`. Name length errors need a shorter app, environment or resource name |
 | `validation.reserved_arco_variable` | A variable named `ARCO*` (other than `ARCO_TELEMETRY_DISABLE`) | Rename it |
 | `validation.plaintext_secret` (warning) | A secret-looking variable holds plain text | Move it to `arco secret:set` and an `arco-ssm:` reference |
 | `validation.scheduler_needs_console` | `scheduler()` with `console(false)` | Remove one of them |
+| `validation.layer_arn`, `validation.layer_region`, `validation.layer_duplicate`, `validation.layers_too_many` | A `layers()` entry that is not a layer version ARN (version missing), is in another region, a second version of one layer, or more than 5 | Fix the list; use the layer's ARN published in the app's region |
+| `validation.layers_not_on_web_function` (warning) | `layers()` with the web in `function` mode: the Web Function takes no layers | Nothing to do if the console, workers and HTTP functions are what needs them; ask the user before switching to `web('event')` |
 | `validation.boundary_with_custom_role` | `permissionsBoundary()` (or the flag/variable) with `role()` | Drop one; put the boundary on the custom role in IAM |
 | `config.web_mode_invalid`, `config.web_memory`, `config.web_warm`, `config.web_requests_per_process` | A `web()` value out of range | Fix the value the message names |
 | `config.web_event_timeout`, `config.web_event_auth`, `config.web_event_tenant_domains`, `config.web_event_http_via_domain`, `config.web_event_requires_laravel` | `web('event')` with `timeout()` over 29, `auth('iam')`, `tenantDomains()`, an `http(via: 'domain')` function, or in a process app | Lower the timeout, drop the setting, or keep `web('function')` |
@@ -900,6 +906,8 @@ not. The most common ones:
 |---|---|---|
 | `deploy.secrets_missing` | An `arco-ssm:`/`arco-secret:` reference does not exist or is unreadable | Have the user run `arco secret:set <name> --env=<env>`, or fix the reference |
 | `deploy.command_failed` | A deploy command exited non-zero; traffic did not move | Read its output (stderr), fix, deploy again |
+| `deploy.layer_not_found`, `deploy.layer_denied`, `deploy.layer_architecture`, `deploy.layers_too_large` | A `layers()` version does not exist, the profile may not read it (`lambda:GetLayerVersion`; another account's layer also needs its owner's grant, `account` names it), it is not built for arm64, or the console package plus the layers' zipped size is over 250 MB. Nothing was changed | Fix the ARN or version, add the permission (ask the user), use the arm64 build, or drop a layer |
+| `deploy.layer_no_architecture` (warning step) | A layer that does not list its architectures | Make sure it is built for arm64 or holds no binaries |
 | `deploy.migrate_conflict`, `deploy.migrate_laravel_only` | `--migrate` with `--no-deploy-commands`, or not Laravel | Drop one flag; use `deployCommands()` for other apps |
 | `console.disabled` | `command`, `tinker` or deploy commands with the console off | `arco console:add --env=<env>`, then deploy |
 | `console.not_deployed` | Console on but not deployed yet | `arco deploy --env=<env>` first |

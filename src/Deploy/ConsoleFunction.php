@@ -93,6 +93,10 @@ final class ConsoleFunction
         if ($config->kmsKey !== null) {
             $settings['KMSKeyArn'] = $config->kmsKey;
         }
+        if ($config->layers !== []) {
+            // An update without Layers leaves the function's; LambdaFunction::deployAll() clears removed ones.
+            $settings['Layers'] = $config->layers;
+        }
         if (RevisionFactory::usesVpc($config) && $config->vpc !== null) {
             $settings['VpcConfig'] = ['SubnetIds' => $config->vpc->subnets, 'SecurityGroupIds' => $config->vpc->securityGroups];
         } elseif ($detachVpc) {

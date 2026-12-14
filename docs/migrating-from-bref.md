@@ -141,7 +141,8 @@ return App::make('shop')
 | `BREF_BINARY_RESPONSES`, `OCTANE_PERSIST_DATABASE_SESSIONS`, `LOG_STDERR_FORMATTER` and other `BREF_*` variables | Drop them: binary responses are detected per response, the database connection stays open between requests (`releaseDatabaseConnections()` closes it after each one), and logs already go to CloudWatch |
 | Lift `server-side-website` `domain` and `certificate` | `domain([...])` and `certificate('<arn>')` ([step 4](#4-move-the-domain)) |
 | Lift `assets` | Nothing: with `domain()` Arco uploads all of `public/` to its own bucket behind the same distribution |
-| Extra layers (`gd`, `imagick`, ...) | The runtime build has a fixed set of extensions; check yours with `arco tinker --execute="dump(extension_loaded('gd'))"` after the first deploy, and use `binary()` with your own build for one it lacks ([Runtime options](configuration.md#runtime-options)) |
+| Extra layers (`gd`, `imagick`, ...) | Bref's PHP extension layers are built for Bref's NTS PHP and do not load in Arco's ZTS PHP. The runtime build has a fixed set of extensions; check yours with `arco tinker --execute="dump(extension_loaded('gd'))"` after the first deploy, and use `binary()` with your own build for one it lacks ([Runtime options](configuration.md#runtime-options)) |
+| Other layers (`layers:` in `serverless.yml`: Datadog, Sentry, ...) | `->layers([...])` in `arco.php`, for layers that do not depend on the PHP build (Lambda extensions, `arm64` files); on the console, workers, HTTP functions and the event mode web function, not on the Web Function ([Lambda layers](configuration.md#lambda-layers)) |
 | `vpc` (`subnetIds`, `securityGroupIds`) | `vpc(subnets: [...], securityGroups: [...])` |
 | `iam.role.statements` | `permissions([...])` |
 | `package.patterns` | `exclude([...])` / `include([...])` |

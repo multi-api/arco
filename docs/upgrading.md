@@ -6,10 +6,18 @@ Upgrade one minor version at a time when you can, read its section below and the
 `multiapi/arco-laravel` release of the same minor, and from 1.0 any 1.x of one works with any 1.x of the other.
 
 ```bash
-composer require --dev multiapi/arco:^0.31
-composer require multiapi/arco-laravel:^0.31
+composer require --dev multiapi/arco:^0.32
+composer require multiapi/arco-laravel:^0.32
 vendor/bin/arco info --env=staging     # validation runs here: errors and deprecations name the fix
 ```
+
+## Upgrading to 0.32.0: sa-west-1 and SES_REGION
+
+Existing configurations need no change. To deploy to `sa-west-1` (Chile), use `->web('event')`: AWS has no Lambda Web
+Functions, function URLs, Aurora DSQL or SES there, so `http()` functions are refused in that region. To send mail
+through SES from such a region, upgrade `multiapi/arco-laravel` to `^0.32` and set `SES_REGION` (for example
+`us-east-1`); see [Sending mail with SES](configuration.md#sending-mail-with-ses). An older `multiapi/arco-laravel`
+ignores `SES_REGION` and uses the function's region.
 
 ## Upgrading to 0.31.0: releasing database connections
 

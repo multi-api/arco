@@ -11,9 +11,26 @@ final class Arco
     public const LAMBDA_RUNTIME = 'nodejs24.x';
     /** Regions where Lambda Web Functions is available (2026-10-13). */
     public const REGIONS = ['us-east-1', 'us-east-2', 'us-west-2', 'ap-northeast-1', 'eu-west-1'];
+    /**
+     * Regions Arco deploys to without Lambda Web Functions (checked 2026-12-13): the web runs in event mode only
+     * (`web('event')`, an API Gateway HTTP API in front of a classic function). Aurora DSQL is not there either.
+     */
+    public const EVENT_ONLY_REGIONS = ['sa-west-1'];
     public const MAX_PACKAGE_BYTES = 512 * 1024 * 1024;
 
     private static ?string $version = null;
+
+    /** @return list<string> every region Arco deploys to: the Web Functions regions, then the event-only ones */
+    public static function regions(): array
+    {
+        return [...self::REGIONS, ...self::EVENT_ONLY_REGIONS];
+    }
+
+    /** False in an event-only region, where the lambda-web API does not exist. */
+    public static function hasWebFunctions(string $region): bool
+    {
+        return ! in_array($region, self::EVENT_ONLY_REGIONS, true);
+    }
 
     /** The installed multiapi/arco version as Composer reports it (e.g. "0.1.1"), without a "v" prefix. */
     public static function version(): string
