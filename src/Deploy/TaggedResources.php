@@ -285,8 +285,8 @@ final class TaggedResources
 
     /**
      * Whether `arco remove` deletes the resource: the functions (web, console, every worker and HTTP function found by
-     * tag, event mode's web function), the scheduler rule, the schedule rules, event mode's warm-up rule, HTTP API and assets bucket, both stacks with what the domain stack made, the managed certificate and
-     * the Resource Group. The resources stack's queues, buckets and tables are retained.
+     * tag, event mode's web function), the scheduler rule, the schedule rules, event mode's warm-up rule, HTTP API and assets bucket, both stacks with what the domain stack made, the managed certificate, the Resource Group
+     * and the storage cdn signing key's parameter. The resources stack's queues, buckets and tables are retained.
      *
      * @param array<string, string> $tags
      */
@@ -312,7 +312,11 @@ final class TaggedResources
             // Made by the domain stack, which remove deletes (its tags reach the distribution, but not the
             // aws:cloudformation:* ones; the distribution is the only one carrying this environment's tags).
             $type === 'cloudfront:distribution' => true,
-            $type === 'cloudfront:function' => $name === DomainStack::functionName($config) || $name === TenantDomainStack::functionName($config),
+            $type === 'cloudfront:function' => $name === DomainStack::functionName($config) || $name === TenantDomainStack::functionName($config)
+                || $name === DomainStack::storageFunctionName($config),
+            // The storage cdn signing key Arco made (StorageCdnKeys): remove deletes it with the key group. Every other
+            // parameter is the user's (secret:set) and stays.
+            $type === 'ssm:parameter' => $name === StorageCdnKeys::parameterName($config),
             // The tenant stack's connection group (its id is not a name Arco can match: only that stack makes
             // tagged ones) and the customer domains, which remove deletes only with --force (RemoveCommand labels them).
             $type === 'cloudfront:connection-group', $type === 'cloudfront:distribution-tenant' => true,

@@ -25,6 +25,8 @@ final readonly class StorageConfig
         public bool $default = false,
         /** a config layer entry with `adopt: true`: a deploy may import the existing bucket */
         public bool $adopt = false,
+        /** the path the bucket is served at through the domain's CloudFront (`/files`); null: not served */
+        public ?string $cdn = null,
     ) {
     }
 
@@ -47,6 +49,12 @@ final readonly class StorageConfig
     public function arn(AppConfig $config): string
     {
         return 'arn:' . Partition::of($config->region ?? '') . ':s3:::' . $this->bucketName($config);
+    }
+
+    /** The base URL of the bucket behind the domain's CloudFront: the first domain plus the cdn path; null without cdn or domains. */
+    public function cdnUrl(AppConfig $config): ?string
+    {
+        return $this->cdn === null || $config->domains === [] ? null : 'https://' . $config->domains[0] . $this->cdn;
     }
 
     public function url(AppConfig $config): string

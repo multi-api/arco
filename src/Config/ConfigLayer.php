@@ -42,7 +42,7 @@ final readonly class ConfigLayer
     private const HTTP = ['routes' => 'strings', 'timeout' => 'int', 'memory' => 'int', 'maxInstances' => 'int', 'via' => 'string', 'adopt' => 'bool'];
     private const STORAGE = [
         'public' => 'strings', 'expire' => 'intmap', 'cors' => 'strings', 'existing' => 'string',
-        'default' => 'bool', 'adopt' => 'bool',
+        'default' => 'bool', 'adopt' => 'bool', 'cdn' => 'bool|string',
     ];
     private const TABLE = ['ttl' => 'string', 'existing' => 'string', 'adopt' => 'bool'];
 
@@ -249,6 +249,7 @@ final readonly class ConfigLayer
             'int' => self::expect(is_int($value), $at, 'expected integer'),
             'string' => self::expect(is_string($value), $at, 'expected string'),
             'bool' => self::expect(is_bool($value), $at, 'expected boolean'),
+            'bool|string' => self::expect(is_bool($value) || is_string($value), $at, 'expected boolean or string'),
             'string|false' => self::expect(is_string($value) || $value === false, $at, 'expected string or false'),
             'int|false' => self::expect(is_int($value) || $value === false, $at, 'expected integer or false'),
             'strings' => self::checkStrings($value, $at),

@@ -101,7 +101,7 @@ final class ResourcesStack
     }
 
     /** @return array<string, mixed> */
-    public static function template(AppConfig $config): array
+    public static function template(AppConfig $config, ?string $distributionArn = null): array
     {
         $resources = [];
         $outputs = [];
@@ -141,8 +141,9 @@ final class ResourcesStack
         foreach (self::createdStorage($config) as $storage) {
             $id = self::bucketLogicalId($storage->name);
             $resources[$id] = self::bucket($config, $storage);
-            if ($storage->public !== []) {
-                $resources[self::bucketPolicyLogicalId($storage->name)] = self::publicPolicy($config, $storage);
+            $statements = StorageBucketPolicy::statements($config, $storage, $distributionArn, true);
+            if ($statements !== []) {
+                $resources[self::bucketPolicyLogicalId($storage->name)] = self::bucketPolicy($config, $storage, $statements);
             }
             $outputs["{$id}Name"] = ['Value' => ['Ref' => $id]];
             $outputs["{$id}Arn"] = ['Value' => ['Fn::GetAtt' => [$id, 'Arn']]];
@@ -342,30 +343,19 @@ final class ResourcesStack
     }
 
     /**
-     * Anyone may read the objects under each public prefix, and nothing else. Not retained: a bucket
-     * that leaves arco.php (or its last public prefix) goes back to private.
+     * Anyone may read the objects under each public prefix, and the app's CloudFront reads the bucket when
+     * `cdn` is on. Not retained: a bucket that leaves arco.php (or its last statement) goes back to private.
      *
+     * @param list<array<string, mixed>> $statements
      * @return array<string, mixed>
      */
-    private static function publicPolicy(AppConfig $config, StorageConfig $storage): array
+    private static function bucketPolicy(AppConfig $config, StorageConfig $storage, array $statements): array
     {
-        $bucket = $storage->bucketName($config);
-        $statements = [];
-        foreach ($storage->public as $prefix) {
-            $statements[] = [
-                'Sid' => 'ArcoPublicRead' . (count($statements) + 1),
-                'Effect' => 'Allow',
-                'Principal' => '*',
-                'Action' => 's3:GetObject',
-                // The partition of the stack's region (aws, aws-cn, aws-us-gov).
-                'Resource' => ['Fn::Join' => ['', ['arn:', ['Ref' => 'AWS::Partition'], ":s3:::{$bucket}/{$prefix}*"]]],
-            ];
-        }
         return [
             'Type' => 'AWS::S3::BucketPolicy',
             'DependsOn' => self::bucketLogicalId($storage->name),
             'Properties' => [
-                'Bucket' => $bucket,
+                'Bucket' => $storage->bucketName($config),
                 'PolicyDocument' => ['Version' => '2012-10-17', 'Statement' => $statements],
             ],
         ];

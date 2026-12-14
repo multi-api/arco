@@ -230,7 +230,10 @@ final class DeployCommand extends ArcoCommand
             }
 
             $variables = DeployPipeline::variables($config, $preset);
-            ['resolved' => $resolved, 'missing' => $missing] = (new SecretResolver($aws->ssm(), $aws->secretsManager()))->resolve($variables);
+            // Arco's own references (the storage cdn key) are created by the deploy itself and never read here:
+            // the first deploy would find them missing, and the private key is never decrypted by the deployer.
+            $userVariables = array_diff_key($variables, array_flip(DeployPipeline::MANAGED_SECRETS));
+            ['resolved' => $resolved, 'missing' => $missing] = (new SecretResolver($aws->ssm(), $aws->secretsManager()))->resolve($userVariables);
             $stream?->redact(...array_values($resolved));
             if ($missing !== []) {
                 throw $this->userError('deploy.secrets_missing', ['references' => implode(', ', $missing)]);

@@ -573,7 +573,7 @@ final class InfoCommand extends ArcoCommand
      * The storages in arco.php; a created bucket's name and URL need the account, so they are null
      * without it (not deployed, or not readable).
      *
-     * @return list<array{name: string, bucket: ?string, url: ?string, existing: bool, default: bool, defaultOverridden: bool, public: list<string>}>
+     * @return list<array{name: string, bucket: ?string, url: ?string, existing: bool, default: bool, defaultOverridden: bool, public: list<string>, cdn: array{path: string, url: ?string}|null}>
      */
     private function jsonStorage(AppConfig $config, ?AppStatus $status): array
     {
@@ -586,6 +586,7 @@ final class InfoCommand extends ArcoCommand
             'default' => $storage->default,
             'defaultOverridden' => $storage->default && DeployPipeline::storageOverrides($config, $located) !== [],
             'public' => $storage->public,
+            'cdn' => $storage->cdn === null ? null : ['path' => $storage->cdn, 'url' => $storage->cdnUrl($config)],
         ], $config->storage);
     }
 
@@ -611,6 +612,9 @@ final class InfoCommand extends ArcoCommand
         }
         if ($storage->public !== []) {
             $text .= ' · ' . $this->t('info.storage_public', ['prefixes' => implode(', ', $storage->public)]);
+        }
+        if ($storage->cdn !== null) {
+            $text .= ' · ' . $this->t('info.storage_cdn', ['url' => $storage->cdnUrl($config) ?? $storage->cdn]);
         }
         return $text;
     }

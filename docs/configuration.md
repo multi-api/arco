@@ -957,6 +957,7 @@ name add to each other.
 | `cors` | none | Origins a browser may call the bucket from: `https://example.com`, `http://localhost:5173` or `*`. One CORS rule allows `GET`, `PUT`, `POST` and `HEAD` with any header (max age 3000 seconds) |
 | `existing` | none | Name of an S3 bucket Arco does not manage (below) |
 | `default` | first storage | The storage behind Laravel's default disk; at most one storage may say `default: true` |
+| `cdn` | off | Serve the bucket through the environment's CloudFront distribution at a path: `true` is `/<name>`, a string is the path (`'/downloads'`), `false` turns it off in an environment; see [Serving a bucket through the domain](#serving-a-bucket-through-the-domain-cdn) |
 
 - App and environment storage merge by name: the environment's options go over the app's for that storage
   (an environment's `public` list replaces the app's list as a whole), new names are added, and
@@ -980,7 +981,8 @@ Arco sets these variables on the web, console and worker functions:
 | `FILESYSTEM_DISK` | `s3` |
 | `AWS_BUCKET` | the default storage's bucket |
 | `AWS_URL` | `https://<bucket>.s3.<region>.amazonaws.com` of the default storage |
-| `ARCO_STORAGE` | JSON map of every storage name to its bucket and URL |
+| `ARCO_STORAGE` | JSON map of every storage name to its bucket and URL; a cdn storage's entry also has `"cdn":{"url":"https://<domain><path>"}` and its `url` is the same base |
+| `ARCO_CDN_KEY` | `arco-ssm:/arco/<app>/<env>/cdn-key`, the CloudFront signing key (only with a cdn storage; Laravel reads it to sign `temporaryUrl()`) |
 
 - The default storage is Laravel's stock `s3` disk, and the default disk: `Storage::put(...)` writes to it
   and `Storage::url($path)` gives `https://<bucket>.s3.<region>.amazonaws.com/<path>` (readable by anyone only
@@ -1003,6 +1005,66 @@ Arco sets these variables on the web, console and worker functions:
   (`composer require league/flysystem-aws-s3-v3 "^3.0"`), and the named disks need `multiapi/arco-laravel`
   0.6 or later. With storage in `arco.php`, the deploy checks the package for all three before any change
   and stops with the `composer require` line to run when one is missing.
+
+### Serving a bucket through the domain (`cdn`)
+
+```php
+->domain('shop.example.com')
+->storage('files', cdn: true)          // served at https://shop.example.com/files
+->storage('docs', cdn: '/downloads')   // served at https://shop.example.com/downloads
+```
+
+`cdn` puts the bucket behind the environment's CloudFront distribution, at one path of the domain. Keep in mind:
+
+- The path is **reserved for the bucket**: app routes under it (a Laravel route at `/files/...`) are no longer reached.
+- It needs `domain()` in that environment, a bucket Arco creates (not `existing:`) and a PHP app; any of those missing is a
+  validation error. It is not served on tenant domains.
+- The path is one segment of lowercase letters, digits, `-` and `_` (`/files`), no trailing slash; two storages cannot
+  share one, and it cannot be the first segment of a route of an `http()` function with `via: 'domain'`.
+- Each cdn storage takes one CloudFront cache behavior plus one per `public` prefix, counted toward the distribution's
+  behavior quota.
+- By default CloudFront allows 10 public keys and 10 key groups per account. Each environment with `cdn` uses one key
+  group and up to two public keys (two while a rotation is under way), so up to 5 cdn environments fit before you
+  ask AWS to raise the quotas.
+- The `public` prefixes of a cdn storage go through the CDN too (no signature). They are cached only when the object
+  sets `Cache-Control`: the default TTL is 0. They are served as stored: `response-content-disposition` and
+  `response-content-type` are not applied there, so set the object's `Content-Disposition` and `Content-Type` metadata
+  when you upload it.
+- Cost (state of 2026-12): in `sa-west-1`, data transferred out of S3 directly costs $0.2052/GB, against about
+  $0.11/GB from the CloudFront edges of South America. Check the current [S3](https://aws.amazon.com/s3/pricing/) and
+  [CloudFront](https://aws.amazon.com/cloudfront/pricing/) pricing pages for your region.
+- Turning `cdn` **on**: during the first deploy, new CDN links can answer 404 for a few minutes, until the
+  distribution update finishes.
+- Turning `cdn` **off**: during the deploy the old CDN links stop working (403). The signing keys and the SSM
+  parameter are deleted only once every function has moved; until then the deploy warns `deploy.cdn_keys_kept` and the
+  next deploy deletes them.
+- `arco rollback` to a version from before a cdn turn-off cannot start once the key is deleted (`secrets_missing`):
+  turn `cdn` back on and deploy instead.
+- Process apps (Go and others) are refused by the validation, with or without `domain()`.
+
+Signed URLs live at most 7 days. To rotate the signing key run `arco storage:rotate-key --env=<env>`: the new key is
+trusted next to the current one, functions that start from then on sign with it, and the older key is deleted. The
+command refuses while the current key is less than 8 days old (the 7-day maximum URL plus one day for warm containers
+that still sign with the previous key). `--force` is for a leaked key: it revokes every older key at once, so URLs
+signed with them stop working, and warm functions keep signing with a revoked key until they recycle. Run `arco deploy`
+right after `--force`.
+
+In Laravel (`multiapi/arco-laravel`), `temporaryUrl()` of a cdn storage returns a CloudFront signed URL under the
+domain, `https://shop.example.com/files/<key>?Expires=...&Signature=...&Key-Pair-Id=...`, signed in the function with
+no AWS call. No app code changes:
+
+- It applies to every `s3` disk on that storage's bucket: the named disk (`Storage::disk('files')`) and, when the cdn
+  storage is the default one, Laravel's stock `s3` disk, so `Storage::temporaryUrl($path, $expiry)` works too. For a
+  default cdn storage `AWS_URL` is the CDN base, so `Storage::url()` points at the domain as well.
+- Supported options: `ResponseContentDisposition` and `ResponseContentType` (sent as `response-content-disposition`
+  and `response-content-type`, part of what is signed). Any other option throws an `InvalidArgumentException` naming it.
+  They are not applied to objects under a `public` prefix, which are served as stored: set `ContentDisposition` and
+  `ContentType` when you upload them (`Storage::put($path, $contents, ['ContentDisposition' => 'attachment'])`).
+- The expiry can be at most 7 days away, as with S3 presigned URLs; later throws an `InvalidArgumentException`.
+- Uploads are unchanged: writes go to S3 as before, and `temporaryUploadUrl()` still returns an S3 presigned URL.
+- If the signing key (`ARCO_CDN_KEY`) cannot be read, the function logs `{"arco":"cdn_key_invalid"}` once and those
+  disks keep S3 presigned URLs. A missing `ARCO_CDN_KEY` (variable not set) falls back to S3 presigned URLs as well.
+- An app that registers its own `s3` driver (`Storage::extend('s3', ...)`) replaces this.
 
 ### Public prefixes
 

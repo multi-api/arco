@@ -264,6 +264,16 @@ final readonly class AppConfig
         return null;
     }
 
+    /**
+     * The storages served through the domain's CloudFront.
+     *
+     * @return list<StorageConfig>
+     */
+    public function cdnStorage(): array
+    {
+        return array_values(array_filter($this->storage, static fn (StorageConfig $storage): bool => $storage->cdn !== null));
+    }
+
     public function defaultStorage(): ?StorageConfig
     {
         foreach ($this->storage as $storage) {

@@ -279,6 +279,7 @@ trait ConfiguresDeployment
      * @param array<string, int>|null $expire key prefix (ending in "/") => days before its objects are deleted
      * @param list<string>|null $cors origins allowed from a browser ("https://example.com" or "*")
      * @param string|null $existing name of a bucket Arco does not manage
+     * @param string|bool|null $cdn serve the bucket through the domain's CloudFront at a path: true is "/<name>", a string is the path ("/downloads"), false turns it off
      */
     public function storage(
         string $name,
@@ -288,13 +289,14 @@ trait ConfiguresDeployment
         ?array $cors = null,
         ?string $existing = null,
         ?bool $default = null,
+        string|bool|null $cdn = null,
     ): static {
         if ($remove === false) {
             $this->storage[$name] = false;
             return $this;
         }
         $options = array_filter(
-            ['public' => $public, 'expire' => $expire, 'cors' => $cors, 'existing' => $existing, 'default' => $default],
+            ['public' => $public, 'expire' => $expire, 'cors' => $cors, 'existing' => $existing, 'default' => $default, 'cdn' => $cdn],
             fn (mixed $value): bool => $value !== null,
         );
         $current = $this->storage[$name] ?? [];

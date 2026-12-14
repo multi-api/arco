@@ -42,8 +42,9 @@ unless the user explicitly says otherwise for the case at hand.
    with the same rules as validation, lint the result and restore the file if anything else changed. Hand edits
    are fine for the rest (`variables()`, `permissions()`, `runtime()`, `vpc()`, `deployCommands()`, `exclude()`).
 8. **Removed data stays.** Removing a queue, storage or table from `arco.php` and `arco remove` never delete SQS
-   queues, buckets, DynamoDB tables, SSM parameters or log groups. Do not delete them yourself; tell the user what
-   was kept (the command output lists it).
+   queues, buckets, DynamoDB tables, SSM parameters or log groups (the one exception: the storage CDN signing key Arco
+   created, `/arco/<app>/<env>/cdn-key` and its key group, goes once no deployed version uses it). Do not delete them
+   yourself; tell the user what was kept (the command output lists it).
 
 ## Mental model
 
@@ -223,6 +224,7 @@ question either takes its default, is answered by a flag, or stops the command:
 | `scheduler:set` / `scheduler:remove`: "apply now in AWS?" | only `arco.php` is edited | `--apply` (with `--env`) |
 | `init` questions (console, migrations, scheduler, queues, ...) | only what the flags say; prints the `arco ...:add` lines for what it left out | `--console`, `--migrate`, `--scheduler=N`, `--queue=<name>`, ... |
 | `domain:add`: where is the DNS? | error naming the flag to pass when the configured place lacks a zone | `--dns-profile=<p>`, `--dns=cloudflare`, `--dns=manual` |
+| `storage:rotate-key` | none | runs without a prompt; with `--force` it revokes the old keys at once |
 | `secret:set` value | read from stdin | pipe the value in |
 | `tenants:restore` | never asks; `--json` writes one document | `--env=<env>`, `--profile=<name>` (as every AWS command) |
 | `remove` on an environment with customer domains | `--yes` stops with `remove.tenants_need_force`; `--force` on the command line (also with `--json`) is the explicit authorization and nothing asks again | `--force`, only when the user said so |
@@ -238,12 +240,12 @@ would otherwise give.
 
 - **Exit codes:** `0` success, `1` failure. Two exceptions: `arco command` exits with the remote command's own exit
   code, and a deploy stopped by a failing deploy command exits with that command's code.
-- **`--json`** exists on `info`, `info --resources`, `logs`, `queue:list`, `storage:list`, `profile`, `tenants:restore`,
+- **`--json`** exists on `info`, `info --resources`, `logs`, `queue:list`, `storage:list`, `storage:rotate-key`, `profile`, `tenants:restore`,
   `deploy` and `remove`. Every document (every line, for the NDJSON ones) starts with `"schema": 1`; within a schema keys are only
   added, never renamed or removed.
   - `info`, `queue:list`, `storage:list`, `profile`, `tenants:restore` print one JSON document (`tenants:restore` puts the
     error in `error.key`/`error.message`/`error.params` next to an `outcome`). On failure `queue:list`, `storage:list`
-    and `profile` print `{"schema": 1, "error": "..."}`; `info` adds an `error` key when AWS could not be read.
+    and `profile` print `{"schema": 1, "error": "..."}` (`storage:rotate-key` puts `{key, message, params}` in `error`); `info` adds an `error` key when AWS could not be read.
   - `logs --json` prints raw events, one per line.
   - `deploy --json` and `remove --json` print NDJSON on stdout: `step` lines (`key`, `status`: `started`, `done`,
     `warning` or `note`, `params`, `message`), `progress` lines (`key`, `percent`), and exactly one final
@@ -289,8 +291,8 @@ Flags shared by many commands:
 |---|---|---|
 | `deploy` | Build, upload, run deploy commands, deploy, verify (rollback on failure), then workers, scheduler, domains | `--env`, `--profile`, `-y/--yes` (create a new environment), `--json`, `--package=<zip>` (deploy a prebuilt zip), `--migrate` (add `migrate --force` to this deploy's deploy commands; Laravel only), `--no-deploy-commands` (not with `--migrate`), `--dns-profile=<p>`, `--cloudflare-token=<t>`, `--permissions-boundary=<arn>`, `--config-layer=<path>`, `--force` (dangerous, see ground rules), `--force-dns` (dangerous) |
 | `package` | Build the zip only (`.arco/build/arco-<app>-<env>.zip`) | `--env`, `-o/--output=<path>`, `--config-layer=<path>` |
-| `info` | Resolved settings with their source, URL, live revision; validation | `--env`, `--profile`, `--json` (with a tenant stack it adds `tenantDomains`; always `http` and `web`), `--resources` (every AWS resource tagged for the environment, each with `source` and `options`, plus `variables`, `config` (kinds include `http`), `schedules`, `scheduler` (`{every, paused}` or `null`), `http` and `web`; `tag:GetResources`), `--permissions-boundary=<arn>`, `--config-layer=<path>` |
-| `remove` | Delete the web function, endpoint, console, workers, execution role, scheduler rule, network connector and the domain stack, DNS aliases and an Arco-requested certificate (in event web mode also the HTTP API, the warm-up rule and the assets bucket). With `tenantDomains()` it disables the mediator, counts customer domains and deletes them only with `--force`. Keeps queues, buckets, tables, SSM parameters, log groups and the code bucket. Fails with `remove.leftovers` when anything else is left; run again to finish | `--env`, `--profile`, `-y/--yes`, `--json`, `--no-wait-interfaces` (keep the execution role instead of waiting for VPC network interfaces), `--dns-profile`, `--cloudflare-token`, `--config-layer=<path>`, `--force` (with `tenantDomains()`, the only way to delete customer domains; otherwise a deprecated spelling of `--yes`; never add it on your own) |
+| `info` | Resolved settings with their source, URL, live revision; validation | `--env`, `--profile`, `--json` (with a tenant stack it adds `tenantDomains`; always `http` and `web`; each `storage` entry has `cdn`: `{path, url}` for a storage with `cdn`, `null` otherwise; the text shows `info.storage_cdn`; never key material), `--resources` (every AWS resource tagged for the environment, each with `source` and `options`, plus `variables`, `config` (kinds include `http`), `schedules`, `scheduler` (`{every, paused}` or `null`), `http` and `web`; `tag:GetResources`), `--permissions-boundary=<arn>`, `--config-layer=<path>` |
+| `remove` | Delete the web function, endpoint, console, workers, execution role, scheduler rule, network connector and the domain stack, DNS aliases and an Arco-requested certificate (in event web mode also the HTTP API, the warm-up rule and the assets bucket). With `tenantDomains()` it disables the mediator, counts customer domains and deletes them only with `--force`. Keeps queues, buckets, tables, SSM parameters, log groups and the code bucket, except the storage CDN signing key: it deletes the SSM parameter `/arco/<app>/<env>/cdn-key` and the key group `arco-<app>-<env>-cdn` (and its public keys), which Arco created. Fails with `remove.leftovers` when anything else is left; run again to finish | `--env`, `--profile`, `-y/--yes`, `--json`, `--no-wait-interfaces` (keep the execution role instead of waiting for VPC network interfaces), `--dns-profile`, `--cloudflare-token`, `--config-layer=<path>`, `--force` (with `tenantDomains()`, the only way to delete customer domains; otherwise a deprecated spelling of `--yes`; never add it on your own) |
 | `logs` | Web, console, worker and HTTP function logs merged | `--env`, `--profile`, `-f/--follow`, `--since=10m` (`30s`, `10m`, `2h`, `1d` or a date; bare numbers are rejected), `--until` (not with `--follow`), `--level=debug\|info\|warning\|error`, `--request=<id>`, `--filter=<text>`, `--source=all\|web\|console\|queues\|http`, `--console`, `--queue=<name>`, `--platform`, `--config-layer=<path>`, `--json` |
 | `tenants:restore` | Enable the tenant domains mediator `<app>-<env>-tenants` again after a stopped `remove` (deletes its reserved concurrency of 0 after the ownership checks; AWS) | `--env`, `--profile`, `--config-layer=<path>`, `--json` |
 | `profile` | Show or change the remembered profile per environment (`.arco/local.php`) | `--env`, `--set=<profile>`, `--json` (not with `--set`) |
@@ -401,6 +403,7 @@ There is no command for `variables()`, `permissions()`, `runtime()`, `deployComm
 | `queue:list` | Each queue from AWS: URL, messages waiting and in flight, dead-letter queue and count, worker version | `--env`, `--profile`, `--json` |
 | `queue:dlq <name>` | Count and a sample (up to 10) of the dead-letter queue | `--env`, `--profile`, `--redrive` (move the messages back: **changes AWS**), `-y/--yes` |
 | `storage:list` | Each storage's bucket, URL and options, and retained buckets no longer in `arco.php` | `--env`, `--profile`, `--json` |
+| `storage:rotate-key` | **Changes AWS** (ask first). Issues a new CloudFront signing key for the environment's `cdn` storages: the key group trusts the current and the new key, the SSM parameter `/arco/<app>/<env>/cdn-key` holds the new one, older keys are deleted. Refused for 8 days after the last rotation. `--force` (leaked key): revokes the old keys at once, so warm functions sign broken URLs until they recycle; run `arco deploy --env=<env>` right after (the command warns, in text only: an agent must run `arco deploy` whenever `forced` is `true` in the JSON). No prompt, so it runs without a terminal. `--json` prints `{"schema": 1, "keyPairId", "removed": [key ids], "forced": bool}`; on failure `{"schema": 1, "error": {"key", "message", "params"?}}` | `--env`, `--profile`, `--force`, `--json` |
 
 Failed jobs are the app's, not AWS's: read them with `vendor/bin/arco command "arco:failed-jobs --json" --env=<env> -n`
 (`--yes` on a protected environment; one JSON line, `{store, total, queues, jobs}`, the 200 newest with their

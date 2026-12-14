@@ -20,6 +20,8 @@ final class DomainStack
     public const MAX_BEHAVIORS = 75;
     /** The viewer-request function's source, relative to the package root. */
     public const FUNCTION_SOURCE = 'resources/cloudfront/viewer-request.js';
+    /** The storage behaviors' viewer-request function's source, relative to the package root. */
+    public const STORAGE_FUNCTION_SOURCE = 'resources/cloudfront/storage-request.js';
 
     public static function stackName(AppConfig $config): string
     {
@@ -38,7 +40,8 @@ final class DomainStack
         return self::accountName($config, 'oac');
     }
 
-    private static function accountName(AppConfig $config, string $suffix): string
+    /** An account-unique name of at most 64 characters for one of the environment's CloudFront resources. */
+    public static function accountName(AppConfig $config, string $suffix): string
     {
         $name = 'arco-' . $config->functionName() . '-' . $suffix;
         return strlen($name) <= 64 ? $name : substr($name, 0, 55) . '-' . substr(md5($name), 0, 8);
@@ -114,12 +117,21 @@ final class DomainStack
             ],
         ];
         $resources = ['ForwardHost' => $forwardHost];
+        $storage = array_filter($extraRoutes, static fn (StackRoute $route): bool => $route->storage) !== [];
+        if ($storage) {
+            $resources['StorageRequest'] = self::storageFunction($config);
+        }
         if ($originAccess) {
             // Signs every origin request: with domain() the endpoint is IamAuth and only this distribution may invoke it.
             if ($default->access === StackOrigin::LAMBDA_WEB) {
                 $resources['OriginAccess'] = self::originAccess($config);
             }
             $resources += self::extraAccessControls($origins, fn (string $suffix) => self::accountName($config, $suffix), "{$config->app}/{$config->environment}", 'Arco: signs requests to');
+        }
+        if ($storage) {
+            // The cache policy only for public prefixes: an account allows 20 custom cache policies by default.
+            $public = array_filter($extraRoutes, static fn (StackRoute $route): bool => $route->storage && $route->cached) !== [];
+            $resources += self::storagePolicies($config, $public);
         }
         $resources['Distribution'] = ['Type' => 'AWS::CloudFront::Distribution', 'Properties' => ['DistributionConfig' => $distribution]];
 
@@ -159,6 +171,32 @@ final class DomainStack
             foreach (HttpRoutes::pathPatterns($http->routes) as $pattern) {
                 $routes[] = new StackRoute($pattern, $id, true, false);
             }
+        }
+        return [$origins, $routes];
+    }
+
+    /**
+     * The origins and routes of the storages served through the domain (`cdn`): one S3 origin `storage-<name>` per
+     * storage, a cached unsigned behavior per public prefix, then the signed `<path>/*` behavior.
+     *
+     * @param string|null $keyGroupId the environment's key group; null: nothing is routed (no key to sign with)
+     * @return array{list<StackOrigin>, list<StackRoute>}
+     */
+    public static function storageOrigins(AppConfig $config, ?string $keyGroupId): array
+    {
+        if ($keyGroupId === null) {
+            return [[], []];
+        }
+        $origins = [];
+        $routes = [];
+        foreach ($config->cdnStorage() as $storage) {
+            $path = $storage->cdn ?? '';
+            $id = 'storage-' . $storage->name;
+            $origins[] = new StackOrigin($id, $storage->bucketName($config) . '.s3.' . ($config->region ?? '') . '.amazonaws.com', StackOrigin::S3, 30);
+            foreach ($storage->public as $prefix) {
+                $routes[] = new StackRoute($path . '/' . $prefix . '*', $id, false, true, null, true);
+            }
+            $routes[] = new StackRoute($path . '/*', $id, false, false, $keyGroupId, true);
         }
         return [$origins, $routes];
     }
@@ -224,15 +262,26 @@ final class DomainStack
                 'PathPattern' => $route->pathPattern,
                 'TargetOriginId' => $route->originId,
                 'ViewerProtocolPolicy' => 'redirect-to-https',
-                'AllowedMethods' => $route->allMethods ? ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'] : ['GET', 'HEAD'],
-                'CachedMethods' => ['GET', 'HEAD'],
-                'CachePolicyId' => $route->cached ? $cachePolicy : self::CACHING_DISABLED,
             ];
-            if (! $route->cached && $origin->access !== StackOrigin::S3) {
-                $behavior['OriginRequestPolicyId'] = self::ALL_VIEWER_EXCEPT_HOST_HEADER;
+            if ($route->keyGroupId !== null) {
+                $behavior['TrustedKeyGroups'] = [$route->keyGroupId];
+            }
+            $behavior['AllowedMethods'] = $route->allMethods ? ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'] : ['GET', 'HEAD'];
+            $behavior['CachedMethods'] = ['GET', 'HEAD'];
+            if ($route->storage) {
+                // Public prefixes cache as the object's Cache-Control says; signed URLs never cache, and forward only the response overrides.
+                $behavior['CachePolicyId'] = $route->cached ? ['Ref' => 'StorageCachePolicy'] : self::CACHING_DISABLED;
+                if (! $route->cached) {
+                    $behavior['OriginRequestPolicyId'] = ['Ref' => 'StorageOriginRequest'];
+                }
+            } else {
+                $behavior['CachePolicyId'] = $route->cached ? $cachePolicy : self::CACHING_DISABLED;
+                if (! $route->cached && $origin->access !== StackOrigin::S3) {
+                    $behavior['OriginRequestPolicyId'] = self::ALL_VIEWER_EXCEPT_HOST_HEADER;
+                }
             }
             $behavior['Compress'] = true;
-            $behavior['FunctionAssociations'] = [['EventType' => 'viewer-request', 'FunctionARN' => ['Fn::GetAtt' => ['ForwardHost', 'FunctionARN']]]];
+            $behavior['FunctionAssociations'] = [['EventType' => 'viewer-request', 'FunctionARN' => ['Fn::GetAtt' => [$route->storage ? 'StorageRequest' : 'ForwardHost', 'FunctionARN']]]];
             $behaviors[] = $behavior;
         }
         return $behaviors;
@@ -285,6 +334,83 @@ final class DomainStack
             throw new \RuntimeException('Cannot read ' . self::FUNCTION_SOURCE);
         }
         return $code;
+    }
+
+    /** The JavaScript of the storage viewer-request function: drops the cdn path segment and the signed-URL query strings. */
+    public static function storageFunctionCode(): string
+    {
+        $code = file_get_contents(Arco::packageRoot() . '/' . self::STORAGE_FUNCTION_SOURCE);
+        if ($code === false) {
+            throw new \RuntimeException('Cannot read ' . self::STORAGE_FUNCTION_SOURCE);
+        }
+        return $code;
+    }
+
+    /** The CloudFront function of the storage paths (the domain stack makes it; remove deletes it with the stack). */
+    public static function storageFunctionName(AppConfig $config): string
+    {
+        return self::accountName($config, 'files');
+    }
+
+    /** @return array<string, mixed> */
+    private static function storageFunction(AppConfig $config): array
+    {
+        return [
+            'Type' => 'AWS::CloudFront::Function',
+            'Properties' => [
+                'Name' => self::storageFunctionName($config),
+                'AutoPublish' => true,
+                'FunctionCode' => self::storageFunctionCode(),
+                'FunctionConfig' => [
+                    'Comment' => 'Arco: serve storage paths from their bucket, drop the signed-URL query strings',
+                    'Runtime' => 'cloudfront-js-2.0',
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * The cache policy of the public storage prefixes (only when there are some) and the origin request policy of
+     * the signed storage path.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private static function storagePolicies(AppConfig $config, bool $public): array
+    {
+        $policies = [
+            'StorageCachePolicy' => [
+                'Type' => 'AWS::CloudFront::CachePolicy',
+                'Properties' => ['CachePolicyConfig' => [
+                    'Name' => self::accountName($config, 'files-cache'),
+                    'Comment' => 'Arco: public storage prefixes, cached only as the object\'s Cache-Control says',
+                    // TTL 0 unless the object sets Cache-Control: nothing is stale unless the app asked for it.
+                    'DefaultTTL' => 0,
+                    'MinTTL' => 0,
+                    'MaxTTL' => 31536000,
+                    'ParametersInCacheKeyAndForwardedToOrigin' => [
+                        'EnableAcceptEncodingGzip' => true,
+                        'EnableAcceptEncodingBrotli' => true,
+                        'HeadersConfig' => ['HeaderBehavior' => 'none'],
+                        'CookiesConfig' => ['CookieBehavior' => 'none'],
+                        'QueryStringsConfig' => ['QueryStringBehavior' => 'none'],
+                    ],
+                ]],
+            ],
+            'StorageOriginRequest' => [
+                'Type' => 'AWS::CloudFront::OriginRequestPolicy',
+                'Properties' => ['OriginRequestPolicyConfig' => [
+                    'Name' => self::accountName($config, 'files-orp'),
+                    'Comment' => 'Arco: signed storage URLs, response overrides only',
+                    'HeadersConfig' => ['HeaderBehavior' => 'none'],
+                    'CookiesConfig' => ['CookieBehavior' => 'none'],
+                    'QueryStringsConfig' => ['QueryStringBehavior' => 'whitelist', 'QueryStrings' => ['response-content-disposition', 'response-content-type']],
+                ]],
+            ],
+        ];
+        if (! $public) {
+            unset($policies['StorageCachePolicy']);
+        }
+        return $policies;
     }
 
     /** @return array<string, mixed> */

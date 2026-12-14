@@ -352,7 +352,7 @@ final class ConfigItems
     /** @return array<string, mixed> */
     private static function storageOptions(StorageConfig $storage): array
     {
-        return ['public' => $storage->public, 'expire' => $storage->expire, 'cors' => $storage->cors, 'existing' => $storage->existing, 'default' => $storage->default];
+        return ['public' => $storage->public, 'expire' => $storage->expire, 'cors' => $storage->cors, 'existing' => $storage->existing, 'default' => $storage->default, 'cdn' => $storage->cdn];
     }
 
     /** @return array<string, mixed> */

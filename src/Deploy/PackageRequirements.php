@@ -12,7 +12,7 @@ final class PackageRequirements
      * below find what a feature needs by its files (WorkCommand since 0.5, the storage disks and table wiring
      * since 0.6), so an older install that has them still passes; this is only what `composer require` gets.
      */
-    public const ARCO_LARAVEL = 'multiapi/arco-laravel:^0.32';
+    public const ARCO_LARAVEL = 'multiapi/arco-laravel:^0.33';
 
     private const PROVIDER = 'vendor/multiapi/arco-laravel/src/ArcoServiceProvider.php';
 
@@ -47,6 +47,10 @@ final class PackageRequirements
                 self::AWS_SDK,
                 [self::ARCO_LARAVEL, self::PROVIDER, 'ARCO_STORAGE'],
             ];
+        }
+        if ($config->cdnStorage() !== []) {
+            // An older arco-laravel signs no CloudFront URLs: temporaryUrl() would return S3 URLs the bucket refuses.
+            $features['storage(cdn)'] = [[self::ARCO_LARAVEL, 'vendor/multiapi/arco-laravel/src/Storage/CloudFrontS3Adapter.php', null]];
         }
         if ($config->cacheTable !== null) {
             $features['cache()'] = [self::AWS_SDK];

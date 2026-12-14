@@ -39,7 +39,19 @@ final readonly class PreparedDeploy
         public array $httpVersions = [],
         /** event mode with domain(): the origin secret the web function checks. Never printed. */
         public ?string $originSecret = null,
+        /** no storage has cdn, yet the storage CDN key's parameter is still there: the role keeps its grant, prune() may delete it */
+        public bool $cdnKeyLeft = false,
+        /** a live alias (console, worker, HTTP function) may still serve a version from before this deploy: prune() keeps what it may use */
+        public bool $aliasesBehind = false,
     ) {
+    }
+
+    /** This deploy, with a live alias that may still serve an earlier version. */
+    public function withAliasesBehind(): self
+    {
+        return new self($this->revisionId, $this->previousRevisionId, $this->bucket, $this->key, $this->consoleVersion, $this->previousConsoleVersion,
+            $this->consoleKey, $this->binaryKey, $this->workerVersions, $this->leftoverConnector, $this->keepConnectorVersions, $this->leftVpc,
+            $this->releaseEndpoints, $this->keepEndpoints, $this->variablesKey, $this->httpVersions, $this->originSecret, $this->cdnKeyLeft, true);
     }
 
     /** @return array<string, mixed> the properties, with the origin secret masked */

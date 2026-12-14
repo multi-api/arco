@@ -738,6 +738,7 @@ final class ConfigResolver
                 existing: isset($o['existing']) && is_scalar($o['existing']) ? (string) $o['existing'] : null,
                 default: $firstIsDefault ? $storage === [] : ($o['default'] ?? false) === true,
                 adopt: in_array((string) $name, $adopted, true),
+                cdn: ($o['cdn'] ?? false) === true ? '/' . $name : (is_string($o['cdn'] ?? null) ? $o['cdn'] : null),
             );
         }
         return $storage;

@@ -3,6 +3,23 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.33.0
+
+Released 2026-12-14. Public suffix list refreshed (`VERSION: 2026-12-12_19-33-27_UTC`). Upgrade `multiapi/arco-laravel` to `^0.33` too:
+CloudFront signed `temporaryUrl()` for cdn storages is in it, and `arco init` and the deploy check now ask for `^0.33`.
+The real-AWS end-to-end suite was not run for this release; the storage cdn feature was verified on real AWS
+(`arco-e2e`) before merge; e2e on Floci runs in CI.
+
+- **Added:** `storage(..., cdn: true|'/path')` serves a storage through the app's `domain()` CloudFront distribution with
+  signed URLs (see [Serving a bucket through the domain](docs/configuration.md#serving-a-bucket-through-the-domain-cdn)).
+  New deploy permissions are listed in [getting-started](docs/getting-started.md#permissions-for-storage-cdn).
+- **Added:** `arco storage:rotate-key [--force] [--json]` issues a new CloudFront signing key for the environment.
+- **Added:** `ARCO_CDN_KEY` environment variable (SSM SecureString `/arco/<app>/<env>/cdn-key`) holds the signing key.
+- **Added:** `info --json` has the `cdn` key in each `storage` entry.
+- **Added:** `multiapi/arco-laravel`: `temporaryUrl()` on the `s3` disks of a cdn bucket returns CloudFront signed URLs
+  (options `ResponseContentDisposition` and `ResponseContentType`, at most 7 days).
+- **Fixed:** secret references retry when SSM or Secrets Manager throttles a cold start.
+
 ## 0.32.0
 
 Released 2026-12-14. Public suffix list refreshed (`VERSION: 2026-12-12_19-33-27_UTC`). Upgrade `multiapi/arco-laravel`

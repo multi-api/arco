@@ -641,7 +641,7 @@ final class Validator
 
     /**
      * Two via-domain functions cannot share a CloudFront path pattern, and the patterns must fit the distribution's
-     * behavior quota. Only the http patterns are counted here: the framework preset's cached paths take more slots
+     * behavior quota. Only the http patterns and the cdn storages' behaviors are counted here: the framework preset's cached paths take more slots
      * and are added by the deploy-time guard, which sees them.
      */
     private static function validateHttpViaDomain(AppConfig $config, ValidationResult $result): void
@@ -669,8 +669,13 @@ final class Validator
             $seen = [...$seen, ...$own];
         }
         $taken = $patterns;
-        if (count($taken) > DomainStack::MAX_BEHAVIORS) {
-            $result->error('config.http_via_domain_too_many_routes', ['count' => count($taken), 'max' => DomainStack::MAX_BEHAVIORS]);
+        // A storage with cdn takes a behavior for its private path and one per public prefix.
+        $behaviors = count($taken);
+        foreach ($config->cdnStorage() as $storage) {
+            $behaviors += 1 + count($storage->public);
+        }
+        if ($behaviors > DomainStack::MAX_BEHAVIORS) {
+            $result->error('config.http_via_domain_too_many_routes', ['count' => $behaviors, 'max' => DomainStack::MAX_BEHAVIORS]);
         }
     }
 
@@ -819,6 +824,7 @@ final class Validator
     private static function validateStorage(AppConfig $config, ValidationResult $result): void
     {
         $defaults = 0;
+        $cdnPaths = [];
         foreach ($config->storage as $storage) {
             $name = $storage->name;
             $error = self::storageNameError($name);
@@ -865,9 +871,50 @@ final class Validator
             if ($storage->default) {
                 $defaults++;
             }
+            self::validateStorageCdn($config, $storage, $cdnPaths, $result);
         }
         if ($defaults > 1) {
             $result->error('validation.storage_default_twice');
+        }
+    }
+
+    /**
+     * `cdn:` serves the bucket through the domain's distribution, at one path segment: it needs a domain, a bucket
+     * Arco manages and a PHP app, and the path must be free (the preset's cached paths are checked at deploy).
+     *
+     * @param array<string, string> $paths cdn path => the storage that has it, filled as storages are checked
+     */
+    private static function validateStorageCdn(AppConfig $config, StorageConfig $storage, array &$paths, ValidationResult $result): void
+    {
+        $path = $storage->cdn;
+        if ($path === null) {
+            return;
+        }
+        $name = $storage->name;
+        if ($config->domains === []) {
+            $result->error('validation.storage_cdn_domain', ['storage' => $name]);
+        }
+        if ($storage->existing !== null) {
+            $result->error('validation.storage_cdn_existing', ['storage' => $name]);
+        }
+        if ($config->isProcess()) {
+            $result->error('validation.storage_cdn_process', ['storage' => $name]);
+        }
+        if (preg_match('#^/[a-z0-9_-]+$#', $path) !== 1) {
+            $result->error('validation.storage_cdn_path', ['storage' => $name, 'path' => $path]);
+            return;
+        }
+        if (isset($paths[$path])) {
+            $result->error('validation.storage_cdn_path_twice', ['storage' => $name, 'other' => $paths[$path], 'path' => $path]);
+        }
+        $paths[$path] ??= $name;
+        foreach ($config->httpViaDomain() as $http) {
+            foreach ($http->routes as $route) {
+                if (explode('/', ltrim($route, '/'), 2)[0] === substr($path, 1)) {
+                    $result->error('validation.storage_cdn_path_clash', ['storage' => $name, 'path' => $path, 'name' => $http->name, 'route' => $route]);
+                    break 2;
+                }
+            }
         }
     }
 

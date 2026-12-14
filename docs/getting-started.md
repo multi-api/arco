@@ -149,7 +149,7 @@ does not list under `packages` (`packages-dev` is not deployed), prints one line
 
 ```
 Install the Composer packages these features need before deploying:
-  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.32
+  composer require league/flysystem-aws-s3-v3:^3.0 aws/aws-sdk-php multiapi/arco-laravel:^0.33
 ```
 
 Versions are not compared here; `arco deploy` checks them in the built package. Without a `composer.lock`
@@ -1087,6 +1087,24 @@ With `domain()`, the deploy profile also needs:
   and signed callers may invoke the endpoint). The minimal permissions' `lambda:*WebFunction*` already grants it; a
   scoped profile needs it on `arn:aws:lambda:*:*:web-function/<app>-*/endpoint/*`
 - the Route 53 permissions below when the deploy account also hosts the DNS zones
+
+#### Permissions for storage `cdn`
+
+With `storage(..., cdn: ...)` (see [Serving a bucket through the domain](configuration.md#serving-a-bucket-through-the-domain-cdn))
+the deploy profile also needs, besides the `domain()` permissions above:
+
+- `cloudfront:CreatePublicKey`, `GetPublicKey`, `DeletePublicKey`, `ListPublicKeys` (the environment's signing keys)
+- `cloudfront:CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`, `ListKeyGroups`
+- `cloudfront:CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`,
+  `DeleteOriginRequestPolicy`, and `cloudfront:CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`,
+  `DeleteCachePolicy` (the policies of the storage behaviors; CloudFormation calls them with the deploy credentials)
+- `ssm:PutParameter`, `ssm:DeleteParameter`, `ssm:DescribeParameters`, `ssm:AddTagsToResource` (the `cdn-key`
+  parameter, `/arco/<app>/<env>/cdn-key`; `arco storage:rotate-key` uses the same)
+- `s3:GetBucketPolicy`, `s3:PutBucketPolicy`, `s3:DeleteBucketPolicy` on the storage buckets (the `ArcoCdnRead`
+  statement that lets the distribution read the bucket)
+
+An environment without `cdn` needs none of them: the deploy tolerates an access denial on `cloudfront:ListKeyGroups`
+and `ssm:DescribeParameters` there, so a profile that predates this feature keeps deploying.
 
 The DNS profile (`dns('profile')` or `--dns-profile`) needs `route53:ListHostedZonesByName`,
 `route53:ListResourceRecordSets`, `route53:ChangeResourceRecordSets` and `route53:GetChange`.

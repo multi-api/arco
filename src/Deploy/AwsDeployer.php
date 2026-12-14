@@ -30,6 +30,7 @@ use Multiapi\Arco\Deploy\Domains\TenantDomainStack;
 use Multiapi\Arco\Logs\LogGroups;
 use Multiapi\Arco\Package\ConsoleArtifacts;
 use Multiapi\Arco\Package\Package;
+use Multiapi\Arco\Secrets\SecretReference;
 use Multiapi\Arco\Secrets\SecretResolver;
 use UnexpectedValueException;
 
@@ -181,6 +182,11 @@ final class AwsDeployer implements Deployer
                 // ensure() refuses it too, but only after prepare() changed the functions.
                 (new AssetsBucket($this->aws->s3()))->check(AssetsBucket::name($config, $this->aws->accountId()), self::tags($config));
             }
+        }
+        if ($config->cdnStorage() !== []) {
+            // The key group is found by name: one another app or environment made is refused here (even with --force),
+            // not once prepare() changed something.
+            $this->cdnKeys()->keyGroupId($config);
         }
         $this->checkApi($config, $api);
         $guard->check($config, array_values(array_filter([...$resources, ...$scheduleRules])), $this->force);
@@ -630,6 +636,21 @@ final class AwsDeployer implements Deployer
         // Event mode pins no connector: its classic functions are in the VPC themselves, which the web function tells.
         $outOfVpc = $config->vpc === null && ($liveConnector !== null || ($event && RevisionFactory::servesNetworkConnectors() && $this->eventWebFunction()->inVpc($config)));
         $leftover = $liveConnector !== null && $outOfVpc && $this->ownConnector($config, $liveConnector, 'deploy.', $step);
+        if ($config->cdnStorage() !== []) {
+            // Before the role and any function: ARCO_CDN_KEY references the parameter, and a function whose
+            // arco-ssm: reference is missing refuses to start. The role policy grants it through that reference.
+            $this->cdnKeys()->ensure($config, $step);
+        }
+        $references = SecretResolver::references($variables);
+        // cdn turned off: the earlier version (the rollback target, an alias this deploy may not move) still reads
+        // ARCO_CDN_KEY at cold start. The grant stays while the parameter does; prune() deletes it once nothing uses it.
+        // Unknown (the lookup failed): keep the grant, which exposes nothing if the parameter is gone, and leave the
+        // deletion to a deploy that knows.
+        $cdnKey = $config->cdnStorage() === [] ? $this->cdnParameterLeft($config) : false;
+        $cdnKeyLeft = $cdnKey === true;
+        if ($cdnKey !== false) {
+            $references['ARCO_CDN_KEY'] = SecretReference::parse('arco-ssm:' . StorageCdnKeys::parameterName($config));
+        }
         $roleCreated = false;
         if ($config->role !== null) {
             $roleArn = $config->role;
@@ -641,7 +662,7 @@ final class AwsDeployer implements Deployer
             // Leaving the VPC keeps the ENI statements: the automatic rollback may bring back a VPC console or worker.
             // After that, they stay while Lambda may still be deleting the old network interfaces with them.
             $vpcAccess = RevisionFactory::usesVpc($config) || $outOfVpc;
-            $policy = fn (array $roleTags): array => PolicyBuilder::document($region, $account, $function, SecretResolver::references($variables), $config->permissions, $bucket,
+            $policy = fn (array $roleTags): array => PolicyBuilder::document($region, $account, $function, $references, $config->permissions, $bucket,
                 array_map(fn (QueueConfig $queue) => $queue->arn($config), $config->queues),
                 [...array_map(fn (QueueConfig $queue) => $config->workerFunctionName($queue->name), $config->queues), ...array_map(fn (HttpConfig $http) => $config->httpFunctionName($http->name), $config->http), ...($event ? [$config->webFunctionName()] : [])],
                 array_map(fn (StorageConfig $storage) => $storage->arn($config), $config->storage),
@@ -807,7 +828,8 @@ final class AwsDeployer implements Deployer
         // Event mode: the package this deploy runs is the console zip (the web zip was not uploaded).
         return new PreparedDeploy($revisionId, $previous, $bucket, $event ? $consoleKey : $key, $consoleVersion, $previousConsole, $consoleKey, $console?->download?->key, $workerVersions,
             $leftover, array_values(array_unique(array_filter([$liveConnector, $connectorArn], fn (?string $arn) => $arn !== null))), $outOfVpc,
-            releaseEndpoints: $releaseEndpoints, keepEndpoints: $keepEndpoints, variablesKey: $variablesKey, httpVersions: $httpVersions, originSecret: $originSecret);
+            releaseEndpoints: $releaseEndpoints, keepEndpoints: $keepEndpoints, variablesKey: $variablesKey, httpVersions: $httpVersions, originSecret: $originSecret,
+            cdnKeyLeft: $cdnKeyLeft);
     }
 
     /**
@@ -1275,6 +1297,100 @@ final class AwsDeployer implements Deployer
         }
         if ($prepared->releaseEndpoints !== []) {
             $this->releaseEndpoints($config, $prepared, $step);
+        }
+        if ($config->domains !== [] || $prepared->cdnKeyLeft) {
+            $this->pruneCdn($config, $prepared, $step);
+        }
+    }
+
+    /**
+     * After a verified deploy whose functions no longer reference what goes: the buckets of storages no longer served
+     * through the domain lose the CloudFront statement the deployer wrote itself (the resources stack drops its own),
+     * and with no storage served at all, the key group (the stack update dropped the behaviors that used it), its
+     * keys and the parameter go. They stay, with a warning, while a live alias may still serve a version that signs
+     * with them, or while a distribution domain() left behind still routes to them; the next deploy tries again.
+     * Only for an environment that has a key group; a failure is a warning.
+     *
+     * @param callable(string, array<string, string|int>): void $step
+     */
+    private function pruneCdn(AppConfig $config, PreparedDeploy $prepared, callable $step): void
+    {
+        $keys = $this->cdnKeys();
+        $group = StorageCdnKeys::groupName($config);
+        $cdn = $config->cdnStorage() !== [];
+        if (! $cdn) {
+            try {
+                if ($keys->keyGroupId($config) === null && ! $prepared->cdnKeyLeft) {
+                    return;
+                }
+            } catch (DeployException) {
+                // Another environment's group under this name (checked at every deploy with cdn): never touched.
+                return;
+            } catch (\Throwable $e) {
+                // A profile that never used cdn may lack the CloudFront key permissions: nothing of it to clean up.
+                if (! ($e instanceof AwsException && self::isAccessDenied($e))) {
+                    $step('deploy.cdn_keys_remove_failed', ['group' => $group, 'error' => self::errorText($e)]);
+                }
+                return;
+            }
+        }
+        foreach (ResourcesStack::createdStorage($config) as $storage) {
+            if ($storage->cdn !== null) {
+                continue;
+            }
+            $bucket = $storage->bucketName($config);
+            try {
+                if (StorageBucketPolicy::reconcile($this->aws->s3(), $bucket, StorageBucketPolicy::statements($config, $storage, null, false))) {
+                    $step('deploy.cdn_policy_removed', ['bucket' => $bucket]);
+                }
+            } catch (\Throwable $e) {
+                $step('deploy.cdn_policy_failed', ['bucket' => $bucket, 'error' => self::errorText($e)]);
+            }
+        }
+        if ($cdn) {
+            return;
+        }
+        try {
+            // domain() left arco.php: its distribution stays until remove, with the behaviors that trust the group.
+            $usedByStack = $config->domains === [] && $this->stackExists($config);
+        } catch (\Throwable $e) {
+            $step('deploy.cdn_keys_remove_failed', ['group' => $group, 'error' => self::errorText($e)]);
+            return;
+        }
+        if ($prepared->aliasesBehind || $usedByStack) {
+            $step('deploy.cdn_keys_kept', ['group' => $group, 'parameter' => StorageCdnKeys::parameterName($config)]);
+            return;
+        }
+        try {
+            $keys->remove($config, static function (string $key, array $params) use ($step): void {
+                $step($key === 'remove.cdn_keys' ? 'deploy.cdn_keys_removed' : $key, $params);
+            });
+        } catch (\Throwable $e) {
+            $step('deploy.cdn_keys_remove_failed', ['group' => $group, 'error' => self::errorText($e)]);
+        }
+    }
+
+    /**
+     * remove: the key group, its keys and the parameter, once nothing uses them. A profile without the CloudFront key
+     * permissions never made a group; a parameter left by it is named by the leftovers check.
+     *
+     * @param callable(string, array<string, string|int>): void $step
+     */
+    private function removeCdnKeys(AppConfig $config, callable $step): void
+    {
+        try {
+            $this->cdnKeys()->remove($config, $step);
+        } catch (\Throwable $e) {
+            if ($e instanceof AwsException && self::isAccessDenied($e)) {
+                return;
+            }
+            if ($config->cdnStorage() !== []) {
+                throw $e;
+            }
+            // Without cdn this is only a look for a leftover: it never fails the remove of an app that may never have
+            // used it (throttling, a foreign group, an emulator without key groups). A real leftover parameter is
+            // still named by the leftovers check.
+            $step('remove.cdn_keys_failed', ['error' => self::errorText($e)]);
         }
     }
 
@@ -1828,7 +1944,7 @@ final class AwsDeployer implements Deployer
                     }
                 }
             };
-            $result = $this->attachStacks($config, $result, $cachedPaths, $step, $healthPath, $origins, $routes, $link);
+            $result = $this->attachStacks($config, $result, $cachedPaths, $step, $healthPath, $origins, $routes, $link, $this->storageStack($config));
             // Only now, with the stacks routing to the functions that work and no longer to the ones that left:
             $this->finishHttp($config, $included, $step);
             return $result;
@@ -1875,16 +1991,26 @@ final class AwsDeployer implements Deployer
      * @param list<StackOrigin> $origins
      * @param list<StackRoute> $routes
      * @param (Closure(string): void)|null $link runs with a distribution id once its stack is complete, before DNS
+     * @param array{list<StackOrigin>, list<StackRoute>} $storage the storages served through the domain (cdn): the
+     *     main distribution only, never the tenant one
      * @param callable(string, array<string, string|int>): void $step
      */
-    private function attachStacks(AppConfig $config, DeployResult $result, array $cachedPaths, callable $step, string $healthPath, array $origins, array $routes, ?Closure $link): DeployResult
+    private function attachStacks(AppConfig $config, DeployResult $result, array $cachedPaths, callable $step, string $healthPath, array $origins, array $routes, ?Closure $link, array $storage = [[], []]): DeployResult
     {
         $tenants = $config->tenantDomainTarget === null ? null : $this->tenantDomains($config);
+        [$storageOrigins, $storageRoutes] = $storage;
+        $mainOrigins = [...$origins, ...$storageOrigins];
+        $mainRoutes = [...$routes, ...$storageRoutes];
         if (! RevisionFactory::protectsEndpoint($config)) {
             // An emulator endpoint (AWS_ENDPOINT_URL): no origin access control, no policy, the configured auth.
             $step('deploy.endpoint_unprotected_emulator', ['function' => $config->functionName()]);
             $result = $result->withDomains($this->customDomains($config)->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step,
-                $link === null ? null : static fn (string $distributionId, string $distributionDomain) => $link($distributionId), $origins, $routes));
+                $link === null && $config->cdnStorage() === [] ? null : function (string $distributionId, string $distributionDomain) use ($config, $link, $step): void {
+                    if ($link !== null) {
+                        $link($distributionId);
+                    }
+                    $this->allowCdn($config, $distributionId, $step);
+                }, $mainOrigins, $mainRoutes));
             if ($tenants !== null) {
                 $infra = $tenants->deploy($config, $result->domainName, $cachedPaths, self::tags($config), $step, $link, false, $origins, $routes);
                 // Last: no tenant can be added before the routing target is verified.
@@ -1899,7 +2025,8 @@ final class AwsDeployer implements Deployer
                 if ($link !== null) {
                     $link($distributionId);
                 }
-            }, $origins, $routes);
+                $this->allowCdn($config, $distributionId, $step);
+            }, $mainOrigins, $mainRoutes);
         // After domain(): the endpoint is IamAuth by now, so the tenant distribution only gains its own statement.
         // The tenant path itself is not checked here (a multi-tenant distribution serves nothing without a tenant).
         if ($tenants !== null) {
@@ -1932,6 +2059,9 @@ final class AwsDeployer implements Deployer
         $default = new StackOrigin(self::EVENT_WEB_ORIGIN, $result->domainName, StackOrigin::NONE, min($config->timeout + 2, 60), [EventWebFunction::ORIGIN_HEADER => $secret]);
         $routes = array_map(static fn (string $path): StackRoute => new StackRoute($path, self::ASSETS_ORIGIN, false, true), AssetsBucket::paths($assets['keys']));
         $origins = $routes === [] ? [] : [new StackOrigin(self::ASSETS_ORIGIN, $assets['bucket'] . '.s3.' . $config->region . '.amazonaws.com', StackOrigin::S3, 30)];
+        [$storageOrigins, $storageRoutes] = $this->storageStack($config);
+        $origins = [...$origins, ...$storageOrigins];
+        $routes = [...$routes, ...$storageRoutes];
         // Behind an emulator the S3 origin is not signed (no access control): no policy to write.
         $allow = null;
         if (RevisionFactory::protectsEndpoint($config)) {
@@ -1947,8 +2077,84 @@ final class AwsDeployer implements Deployer
                 $allow($existing);
             }
         }
-        $domains = $this->customDomains($config)->deploy($config, $result->domainName, [], self::tags($config), $step, $allow, $origins, $routes, $default);
+        $onDistribution = $allow === null && $config->cdnStorage() === [] ? null : function (string $distributionId) use ($config, $allow, $step): void {
+            if ($allow !== null) {
+                $allow($distributionId);
+            }
+            $this->allowCdn($config, $distributionId, $step);
+        };
+        $domains = $this->customDomains($config)->deploy($config, $result->domainName, [], self::tags($config), $step, $onDistribution, $origins, $routes, $default);
         return $result->withDomains($domains);
+    }
+
+    /**
+     * The origins and behaviors of the storages served through the domain (cdn), signed with the environment's key
+     * group (prepare() made it). For the main distribution only: the tenant stack defines none of their resources.
+     *
+     * @return array{list<StackOrigin>, list<StackRoute>}
+     */
+    private function storageStack(AppConfig $config): array
+    {
+        if ($config->cdnStorage() === []) {
+            return [[], []];
+        }
+        // prepare() made it: gone since (deleted by hand), the functions already sign URLs no behavior would accept.
+        $group = $this->cdnKeys()->keyGroupId($config) ?? throw DeployException::make('deploy.cdn_key_group_missing', ['group' => StorageCdnKeys::groupName($config)]);
+        return DomainStack::storageOrigins($config, $group);
+    }
+
+    /**
+     * Whether the storage CDN key's parameter is there: false when it is not, or when the profile lacks
+     * ssm:DescribeParameters (it never made one); null when the lookup failed otherwise (throttling, a 5xx, the
+     * network), which must not fail the deploy of an app that may never have used cdn.
+     */
+    private function cdnParameterLeft(AppConfig $config): ?bool
+    {
+        try {
+            return $this->cdnKeys()->parameterExists($config);
+        } catch (AwsException $e) {
+            return self::isAccessDenied($e) ? false : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Once the distribution exists and before DNS: each storage served through the domain lets it read the bucket.
+     * The resources stack carries the same statement from the next deploy on (deployResources() reads the ARN); this
+     * covers the deploy that creates the distribution, and is a read only when the policy already matches.
+     *
+     * @param callable(string, array<string, string|int>): void $step
+     */
+    private function allowCdn(AppConfig $config, string $distributionId, callable $step): void
+    {
+        if ($config->cdnStorage() === []) {
+            return;
+        }
+        $arn = $this->distributionArn($config, $distributionId);
+        foreach ($config->cdnStorage() as $storage) {
+            $bucket = $storage->bucketName($config);
+            if (StorageBucketPolicy::reconcile($this->aws->s3(), $bucket, StorageBucketPolicy::statements($config, $storage, $arn, false))) {
+                $step('deploy.cdn_policy', ['bucket' => $bucket]);
+            }
+        }
+    }
+
+    /** The ARN of the domain's distribution for the resources stack's bucket policies: only with a storage served through it, and once the stack made it. */
+    private function cdnDistributionArn(AppConfig $config): ?string
+    {
+        if ($config->cdnStorage() === []) {
+            return null;
+        }
+        $stack = $this->domainStack($config);
+        CustomDomains::assertOwned($stack, DomainStack::stackName($config), $config);
+        $id = $stack === null || in_array($stack['status'], Stacks::EMPTY, true) ? '' : ($stack['outputs']['DistributionId'] ?? '');
+        return $id === '' ? null : $this->distributionArn($config, $id);
+    }
+
+    private function cdnKeys(): StorageCdnKeys
+    {
+        return new StorageCdnKeys($this->aws->cloudFront(), $this->aws->ssm());
     }
 
     public function switchWeb(AppConfig $config, DeployResult $result, Closure $onStep): void
@@ -2126,6 +2332,10 @@ final class AwsDeployer implements Deployer
         // when that function is already gone; no extra call is made without either.
         $web = $this->checkRemoval($config, $queues, $http, $executionRole, $eventWeb, $config->web->isEvent() || $eventWebLeft || $eventWebSeen);
         $webExists = $web !== null;
+        if ($config->cdnStorage() !== []) {
+            // Another environment's key group under this environment's name stops the remove before any change.
+            $this->cdnKeys()->keyGroupId($config);
+        }
         // Read with the ownership check, while the Web Function still carries it; released once the functions are gone.
         // With the Web Function gone (a remove stopped half way), the endpoints carrying the environment's usage tag.
         $endpoints = RevisionFactory::servesNetworkConnectors() ? self::endpointRecord($web->tags ?? []) : [];
@@ -2152,7 +2362,8 @@ final class AwsDeployer implements Deployer
         // the distribution, the function and everything else of the environment can go. Read-only for an
         // environment that never had tenant domains.
         $this->tenantRemoval($config)->remove($config, $forceTenants, $web?->arn, $step);
-        if ($config->domains !== [] || $this->stackExists($config)) {
+        $domains = $config->domains !== [] || $this->stackExists($config);
+        if ($domains) {
             $this->customDomains($config)->remove($config, $step);
         }
         if ($eventWeb !== null) {
@@ -2177,6 +2388,9 @@ final class AwsDeployer implements Deployer
             $step('remove.step_function', ['function' => $config->functionName()]);
             (new WebFunctions($this->aws->lambdaWeb(), $this->sleeper))->delete($config->functionName());
         }
+        // After the distribution (a key group its behaviors use cannot be deleted) and the functions that sign with it.
+        // Always, domain() or not: a key left by an earlier failed clean-up must never keep remove stuck on leftovers.
+        $this->removeCdnKeys($config, $step);
         // After the functions that use it; the execution role after it, like every deploy keeps them.
         if ($connector) {
             $this->removeConnector($config, 'remove.', $step);
@@ -3100,7 +3314,7 @@ final class AwsDeployer implements Deployer
     public function deployResources(AppConfig $config, Closure $onStep): void
     {
         $name = ResourcesStack::name($config);
-        $template = ResourcesStack::template($config);
+        $template = ResourcesStack::template($config, $this->cdnDistributionArn($config));
         /** @var array<string, mixed> $resources */
         $resources = $template['Resources'];
         $wanted = $resources !== [];

@@ -12,10 +12,23 @@ final class Secrets
     /** @var \Closure(string, array<string, string>, string): array{status: int, body: string} */
     private readonly \Closure $post;
 
-    /** @param (\Closure(string, array<string, string>, string): array{status: int, body: string})|null $post */
-    public function __construct(private readonly string $region, ?\Closure $post = null)
+    private const TRIES = 4;
+    private const BASE_MS = 100;
+    private const MAX_MS = 1000;
+
+    /** @var \Closure(int): void */
+    private readonly \Closure $sleep;
+
+    /**
+     * @param (\Closure(string, array<string, string>, string): array{status: int, body: string})|null $post
+     * @param (\Closure(int): void)|null $sleep receives milliseconds
+     */
+    public function __construct(private readonly string $region, ?\Closure $post = null, ?\Closure $sleep = null)
     {
         $this->post = $post ?? self::curlPost(...);
+        $this->sleep = $sleep ?? static function (int $milliseconds): void {
+            usleep($milliseconds * 1000);
+        };
     }
 
     /**
@@ -132,12 +145,29 @@ final class Secrets
         $host = "$service.{$this->region}.amazonaws.com";
         $payload = json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         $headers = SigV4::sign('POST', $host, '/', '', ['content-type' => 'application/x-amz-json-1.1', 'x-amz-target' => $target], $payload, $credentials, $this->region, $service);
-        $response = ($this->post)($host, $headers, $payload);
+        for ($attempt = 0; ; $attempt++) {
+            $response = ($this->post)($host, $headers, $payload);
+            if ($attempt + 1 >= self::TRIES || ! self::isRetryable($response)) {
+                break;
+            }
+            // Full jitter: random(0, min(max, base * 2^attempt)).
+            ($this->sleep)(random_int(0, min(self::MAX_MS, self::BASE_MS * 2 ** $attempt)));
+        }
         if ($response['status'] < 200 || $response['status'] >= 300) {
             throw new \RuntimeException("$target failed with HTTP {$response['status']}: {$response['body']}");
         }
         $decoded = json_decode($response['body'], true);
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /** @param array{status: int, body: string} $response */
+    private static function isRetryable(array $response): bool
+    {
+        if ($response['status'] === 429 || $response['status'] >= 500) {
+            return true;
+        }
+        return $response['status'] === 400
+            && preg_match('/(ThrottlingException|TooManyRequestsException|ThrottledException)"/', $response['body']) === 1;
     }
 
     /** @param list<array<mixed>> $secrets */

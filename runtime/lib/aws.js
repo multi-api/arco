@@ -59,9 +59,31 @@ async function callJson({ service, target, region, body, credentials, post = htt
   headers['content-length'] = Buffer.byteLength(payload);
   const response = await post(host, headers, payload);
   if (response.status < 200 || response.status >= 300) {
-    throw new Error(`${target} failed with HTTP ${response.status}: ${response.body}`);
+    throw Object.assign(new Error(`${target} failed with HTTP ${response.status}: ${response.body}`), { status: response.status, body: response.body });
   }
   return JSON.parse(response.body);
+}
+
+const THROTTLE_TYPE = /(ThrottlingException|TooManyRequestsException|ThrottledException)"/;
+
+// Throttled (400 with a throttling __type, 429) or failed on AWS's side (5xx): worth trying again.
+function isRetryable(error) {
+  const status = error && error.status;
+  if (typeof status !== 'number') return false;
+  if (status === 429 || status >= 500) return true;
+  return status === 400 && THROTTLE_TYPE.test(String(error.body || ''));
+}
+
+// Retries fn with full jitter: sleep(random(0, min(maxMs, baseMs * 2^attempt))) between tries.
+async function withRetry(fn, { tries = 4, baseMs = 100, maxMs = 1000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (attempt + 1 >= tries || !isRetryable(error)) throw error;
+      await sleep(Math.floor(Math.random() * (Math.min(maxMs, baseMs * 2 ** attempt) + 1)));
+    }
+  }
 }
 
 function createFetchers(region, deps = {}) {
@@ -72,15 +94,15 @@ function createFetchers(region, deps = {}) {
     getObject: async (bucket, key) => getObject({
       bucket, key, region, credentials: await credentials(), endpoint: env.ARCO_S3_ENDPOINT, get: deps.get,
     }),
-    getParameters: async (names) => callJson({
+    getParameters: async (names) => withRetry(async () => callJson({
       service: 'ssm', target: 'AmazonSSM.GetParameters', region,
       body: { Names: names, WithDecryption: true }, credentials: await credentials(), post: deps.post,
-    }),
-    batchGetSecretValue: async (ids) => callJson({
+    }), { sleep: deps.sleep }),
+    batchGetSecretValue: async (ids) => withRetry(async () => callJson({
       service: 'secretsmanager', target: 'secretsmanager.BatchGetSecretValue', region,
       body: { SecretIdList: ids }, credentials: await credentials(), post: deps.post,
-    }),
+    }), { sleep: deps.sleep }),
   };
 }
 
-module.exports = { callJson, createFetchers, getObject, httpGet, httpsPost };
+module.exports = { callJson, createFetchers, getObject, httpGet, httpsPost, withRetry };

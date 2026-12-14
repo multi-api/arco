@@ -12,6 +12,10 @@ final readonly class StackRoute
         public bool $allMethods,
         /** true: the optimized cache policy; false: caching disabled, every viewer header except Host forwarded */
         public bool $cached,
+        /** the CloudFront key group whose signed URLs the behavior requires; null: unsigned */
+        public ?string $keyGroupId = null,
+        /** a storage behavior: the StorageRequest function, and the storage cache or origin request policy */
+        public bool $storage = false,
     ) {
     }
 }

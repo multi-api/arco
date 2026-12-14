@@ -167,6 +167,7 @@ Every option, the packaging rules and the Laravel preset are in the
 | `arco storage:add <name> --env=<env>` / `storage:remove` | Add or remove a storage in `arco.php` (`--existing=<bucket>`, `--default`; removed buckets stay in AWS with their files) |
 | `arco storage:public` / `storage:expire` / `storage:cors` | Public prefixes, expiry rules and CORS origins of a storage (`--remove` takes one out) |
 | `arco storage:list --env=<env>` | Each storage's bucket, URL and options, and the retained buckets no longer in `arco.php` (`--json` too) |
+| `arco storage:rotate-key --env=<env>` | Issue a new CloudFront signing key for the storages served through `cdn` (refused for 8 days after the last one; `--force` for a leaked key; `--json` too) |
 | `arco cache:add --env=<env>` / `cache:remove` | Turn the DynamoDB cache table on (`--existing=<table>`) or off in `arco.php` |
 | `arco table:add <name> --env=<env>` / `table:remove` | Add (`--ttl=<attribute>`, `--existing=<table>`) or remove a `table()` in `arco.php` (removed tables stay in AWS with their items) |
 | `arco logs --env=<env>` | Web, console and queue worker logs merged, filtered and colored (`--follow`, `--since`, `--level`, `--request`, `--filter`, `--queue`) |
