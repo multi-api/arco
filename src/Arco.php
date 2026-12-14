@@ -13,9 +13,14 @@ final class Arco
     public const REGIONS = ['us-east-1', 'us-east-2', 'us-west-2', 'ap-northeast-1', 'eu-west-1'];
     /**
      * Regions Arco deploys to without Lambda Web Functions (checked 2026-12-13): the web runs in event mode only
-     * (`web('event')`, an API Gateway HTTP API in front of a classic function). Aurora DSQL is not there either.
+     * (`web('event')`, API Gateway in front of a classic function). Aurora DSQL is not there either.
      */
     public const EVENT_ONLY_REGIONS = ['sa-west-1'];
+    /**
+     * Regions without API Gateway HTTP APIs (CreateApi: "HTTP APIs are not available in this AWS region", seen on
+     * 2026-12-14): event web mode puts a REST API in front of the function there (RestWebGateway).
+     */
+    public const REST_API_REGIONS = ['sa-west-1'];
     public const MAX_PACKAGE_BYTES = 512 * 1024 * 1024;
 
     private static ?string $version = null;
@@ -30,6 +35,12 @@ final class Arco
     public static function hasWebFunctions(string $region): bool
     {
         return ! in_array($region, self::EVENT_ONLY_REGIONS, true);
+    }
+
+    /** False where API Gateway has REST APIs only: event web mode uses a REST API there. */
+    public static function hasHttpApis(string $region): bool
+    {
+        return ! in_array($region, self::REST_API_REGIONS, true);
     }
 
     /** The installed multiapi/arco version as Composer reports it (e.g. "0.1.1"), without a "v" prefix. */

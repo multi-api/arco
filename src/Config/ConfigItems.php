@@ -112,7 +112,7 @@ final class ConfigItems
             'sqs' => self::queueByName($config, $name),
             's3' => self::storageByName($config, $name),
             // Event web mode's HTTP API: what Arco always makes in that mode.
-            'apigateway:apis' => ['source' => 'default', 'options' => null],
+            'apigateway:apis', 'apigateway:restapis' => ['source' => 'default', 'options' => null],
             'dynamodb:table' => self::tableByName($config, $name),
             'events:rule' => match (true) {
                 $name === $schedulerRule && $config->scheduler !== null => self::found(self::source($config, 'scheduler'), ['scheduler' => $config->scheduler]),
@@ -251,7 +251,7 @@ final class ConfigItems
     /** @return array<string, mixed> */
     private static function webOptions(AppConfig $config): array
     {
-        return ['mode' => $config->web->mode, 'memory' => $config->web->memory, 'warm' => $config->web->warm, 'requestsPerProcess' => $config->web->requestsPerProcess];
+        return ['mode' => $config->web->mode, 'memory' => $config->web->memory, 'warm' => $config->web->warm, 'requestsPerProcess' => $config->web->requestsPerProcess, 'api' => $config->web->api];
     }
 
     /** @return array<string, mixed> */

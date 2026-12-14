@@ -109,10 +109,15 @@ or `""` (nothing to store) and all `AWS_*` keys (Lambda reserves them, and the e
 replaces static credentials).
 
 Supported regions: us-east-1, us-east-2, us-west-2, ap-northeast-1, eu-west-1, and sa-west-1 (Chile) in event web
-mode only. sa-west-1 has no Lambda Web Functions, so the web runs as a classic function behind an API Gateway HTTP API
+mode only. sa-west-1 has no Lambda Web Functions, so the web runs as a classic function behind API Gateway
 (`web('event')`, Laravel apps only; see [Event web mode](configuration.md#event-web-mode)): `init` writes `->web('event')` for it, and
-the validator refuses the region without it (`validation.region_event_only`). Lambda function URLs are missing there
-too, so `http()` functions are refused (`validation.region_http`). Aurora DSQL is not offered there either.
+the validator refuses the region without it (`validation.region_event_only`). It has no API Gateway HTTP APIs either,
+so there event mode takes `api: 'rest'` (`->web('event', api: 'rest')`, which `init` writes; the default HTTP API is
+refused, `validation.region_http_api`): a REST API at `https://<id>.execute-api.sa-west-1.amazonaws.com/live` (the
+stage is part of the URL; the app gets `/live` as its base path). `domain()` works there too: CloudFront sends requests
+to the REST API with the stage as origin path, so the app answers on your domain without `/live`.
+Lambda function URLs are missing there too, so `http()` functions are refused (`validation.region_http`). Aurora DSQL is
+not offered there either.
 
 ### What `init` detects and asks
 
@@ -992,7 +997,9 @@ Only when `arco.php` or the config layer has `web('event')` (experimental, see
   `apigateway:PUT` and `apigateway:PATCH` on `arn:aws:apigateway:*::/tags/*`; there is no `apigateway:TagResource`
   action in IAM. A new API is tagged by the create call itself. API Gateway's IAM names an API by its id, not its
   name, so these cannot be limited to the app's APIs; they do not let an API invoke a function, which takes
-  `lambda:AddPermission` on that function (below)
+  `lambda:AddPermission` on that function (below). With `web('event', api: 'rest')` the API is a REST API: the same actions on
+  `arn:aws:apigateway:*::/restapis` and `arn:aws:apigateway:*::/restapis/*` (its resources, methods, integrations,
+  deployments and stage are under it) instead of `/apis`
 - **Lambda** on the function (`arn:aws:lambda:*:*:function:*-web` and `...:*-web:*`): the actions of the HTTP
   functions without the Function URL ones, `lambda:CreateFunction`, `lambda:UpdateFunctionCode`,
   `lambda:UpdateFunctionConfiguration`, `lambda:GetFunctionConfiguration`, `lambda:PublishVersion`,

@@ -114,7 +114,7 @@ rules and `adopt` are in [Config layer](config-layer.md).
 | `permissions(array)` | `[]` | Extra IAM statements for the managed execution role (below) |
 | `exclude(array)` / `include(array)` | preset rules | Packaging globs (below) |
 | `domain(string\|array)` | none | Custom domains served through CloudFront (below); lowercase hostnames, no wildcards, at most 10 |
-| `web(string $mode, memory: ?int, warm: int\|false\|null, requestsPerProcess: ?int)` | `function` | How the environment's web is served: `'function'`, the Lambda Web Function, or `'event'`, a classic Lambda function `<app>-<env>-web` behind an API Gateway HTTP API, kept warm by a scheduled ping; Laravel apps only; experimental (see [Event web mode](#event-web-mode)) |
+| `web(string $mode, memory: ?int, warm: int\|false\|null, requestsPerProcess: ?int, api: ?string)` | `function` | How the environment's web is served: `'function'`, the Lambda Web Function, or `'event'`, a classic Lambda function `<app>-<env>-web` behind an API Gateway HTTP API (`api: 'http'`, the default) or REST API (`api: 'rest'`), kept warm by a scheduled ping; Laravel apps only; experimental (see [Event web mode](#event-web-mode)) |
 | `http(name, routes: [...], timeout: ?int, memory: ?int, maxInstances: ?int, via: ?string)` | none | A plain Lambda function with its own public Function URL that serves only the listed routes (`via: 'domain'` serves it only through the environment's `domain()`; needs `domain()`, at most 75 CloudFront path patterns in all: an exact route takes two, a prefix one; routes limited to CloudFront's path characters, no `/*`) of the app (see [HTTP functions](#http-functions)); Laravel apps only; `http(name, false)` drops an app-level entry from an environment |
 | `tenantDomains(string $target)` | none | Declare a routing hostname for customer domains; needs `domain()`; experimental (see [Tenant domain routing](#tenant-domain-routing)) |
 | `dns(string\|false $dns)` | Route 53 in the deploy account | `dns('profile')`: Route 53 in the account of that AWS profile; `dns('cloudflare')`: Cloudflare (see [Cloudflare](#cloudflare)), so a profile named `cloudflare` cannot be used here; `dns(false)`: DNS is elsewhere, Arco prints the records |
@@ -1593,6 +1593,15 @@ unknown (`info.http_denied`).
 By default an environment's web is a Lambda Web Function. `web('event')` serves it from a classic Lambda function
 instead, `<app>-<env>-web`, behind an API Gateway **HTTP API** that Arco creates, kept warm by a ping that Arco
 schedules. `domain()` keeps working: CloudFront stays in front, with the HTTP API as its origin and `public/` on S3.
+`web('event', api: 'rest')` puts a REST API there instead (method ANY on `/` and `/{proxy+}`, AWS_PROXY payload 1.0,
+every media type passed as binary, stage `live`); `sa-west-1`, which has no HTTP APIs, needs it
+(`validation.region_http_api`). The app answers on `https://<id>.execute-api.<region>.amazonaws.com/live`, sees `/live`
+as its base path (links include it), and `rateLimit()` throttles every method of the stage. With `domain()` the
+distribution's API origin is the REST API's host with `/live` as its origin path: the app answers on the domain without
+the stage (it reads the host from CloudFront's `X-Forwarded-Host`, so links have no `/live`), and the execute-api URL
+answers only through CloudFront, as with the HTTP API. REST APIs cost more per request (below) and wait at most 29 s for the function.
+Changing `api: 'http'` to `'rest'` deletes the HTTP API Arco made on the next deploy (its URL changes); going back from
+`'rest'` to `'http'` leaves the REST API `<app>-<env>`, which you delete in the API Gateway console.
 This is how many Laravel apps run on Lambda today; to move one deployed with Bref and the Serverless Framework, read
 [Migrating from Bref](migrating-from-bref.md).
 
@@ -1619,6 +1628,7 @@ Prices per million requests at the time of writing (us-east-1; check AWS's prici
 | Per million requests | |
 |---|---|
 | API Gateway HTTP API | US$1.00 (the first 300 million a month) |
+| API Gateway REST API (`sa-west-1`, no HTTP APIs there) | about US$3.50 (the first 333 million a month; check the sa-west-1 price) |
 | CloudFront HTTPS requests (with `domain()`) | about US$1.00 (US and Europe) |
 | Lambda | requests plus GB-seconds at `memory:` |
 

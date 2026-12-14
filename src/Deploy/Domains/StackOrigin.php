@@ -19,6 +19,8 @@ final readonly class StackOrigin
         public int $readTimeout,
         /** @var array<string, string> header name => value, sent to the origin with every request */
         public array $customHeaders = [],
+        /** CloudFront's OriginPath: a prefix put before every request path (a REST API's stage, `/live`); empty for none. */
+        public string $path = '',
     ) {
     }
 }

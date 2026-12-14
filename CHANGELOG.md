@@ -3,6 +3,28 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.35.0
+
+Released 2026-12-14. Public suffix list downloaded again, unchanged (`VERSION: 2026-12-12_19-33-27_UTC`). Event web mode
+can run behind an API Gateway REST API, which `sa-west-1` needs, with or without `domain()`. `multiapi/arco-laravel`
+0.35.0 serves its payload 1.0 events and is required with it; `multiapi/arco-secrets` has no changes of its own and
+follows as 0.35.0. Checked on real AWS in `sa-west-1` with an example app without a domain (deploy, `/up`, links with
+`/live`, `arco remove`); `domain()` with the REST API is covered by unit tests only. The real-AWS end-to-end suite was
+not run for this release; e2e on Floci runs in CI. No runtime rebuild.
+
+- **Added:** `web('event', api: 'rest')` puts an API Gateway **REST API** in front of event web mode's function instead
+  of the HTTP API (`api: 'http'`, still the default). `sa-west-1` needs it: the region has no HTTP APIs (`CreateApi`
+  failed there with "HTTP APIs are not available in this AWS region"), so event mode with the HTTP API is refused there
+  (`validation.region_http_api`) and `init` writes `api: 'rest'` for it. The REST API is REGIONAL, has method ANY on
+  `/` and `/{proxy+}` with an AWS_PROXY integration (payload 1.0) on the live alias, passes every media type as binary,
+  and is deployed to the stage `live`: the app's URL is `https://<id>.execute-api.<region>.amazonaws.com/live` and its
+  base path `/live`. `rateLimit()` throttles the stage; `arco remove`, `info --resources` (type `apigateway:restapis`)
+  and the cleanup cover it. Moving an environment from `'http'` to `'rest'` deletes the HTTP API Arco made. Needs
+  `multiapi/arco-laravel` from this release, whose HTTP loop serves payload 1.0. IAM: the `apigateway:*` actions on
+  `/restapis` and `/restapis/*` ([getting started](docs/getting-started.md)).
+  `domain()` works with it: the distribution's API origin is the REST API's host with the stage (`/live`) as its
+  origin path, so the app answers on the domain without the stage.
+
 ## 0.34.1
 
 Released 2026-12-14. Public suffix list downloaded again, unchanged (`VERSION: 2026-12-12_19-33-27_UTC`). Fixes the first

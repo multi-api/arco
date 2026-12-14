@@ -524,8 +524,8 @@ final class InitCommand extends ArcoCommand
         $php .= ($phpMinor === null ? '' : "use Multiapi\\Arco\\Config\\Runtime;\n") . "\n";
         $php .= 'return App::make(' . var_export($name, true) . ")\n    ->region(" . var_export($region, true) . ')';
         if (! Arco::hasWebFunctions($region)) {
-            // No Lambda Web Functions there: the web runs behind an API Gateway HTTP API.
-            $php .= "\n    ->web('event')";
+            // No Lambda Web Functions there: the web runs behind API Gateway, a REST API where there are no HTTP APIs.
+            $php .= Arco::hasHttpApis($region) ? "\n    ->web('event')" : "\n    ->web('event', api: 'rest')";
         }
         if ($phpMinor !== null) {
             // A new PHP minor is opt-in: the app stays on this one until arco.php says otherwise.

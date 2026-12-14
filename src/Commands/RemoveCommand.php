@@ -274,7 +274,7 @@ final class RemoveCommand extends ArcoCommand
             if ($resource['type'] === 'lambda:function' && $resource['name'] === $config->webFunctionName()) {
                 return [];
             }
-            $event = $resource['type'] === 'apigateway:apis'
+            $event = in_array($resource['type'], ['apigateway:apis', 'apigateway:restapis'], true)
                 || ($resource['type'] === 'events:rule' && $resource['name'] === WarmRule::name($config))
                 // Only the assets bucket is an s3 bucket remove deletes (arco:managed=web-assets).
                 || ($resource['type'] === 's3' && ! $resource['retained']);

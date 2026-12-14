@@ -147,11 +147,13 @@ trait ConfiguresDeployment
      * @param int|null $memory MB of memory, 128 to 10240 (default 1024)
      * @param int|false|null $warm minutes between warming invocations, 1 to 60 (default 5); false: no warming
      * @param int|null $requestsPerProcess requests a PHP process serves before it restarts
+     * @param string|null $api the API Gateway API in front of the function in event mode: 'http' (default, an HTTP
+     *                         API) or 'rest' (a REST API, for regions without HTTP APIs such as sa-west-1)
      */
-    public function web(string $mode, ?int $memory = null, int|false|null $warm = null, ?int $requestsPerProcess = null): static
+    public function web(string $mode, ?int $memory = null, int|false|null $warm = null, ?int $requestsPerProcess = null, ?string $api = null): static
     {
         $this->settings['web'] = array_filter(
-            ['mode' => $mode, 'memory' => $memory, 'warm' => $warm, 'requestsPerProcess' => $requestsPerProcess],
+            ['mode' => $mode, 'memory' => $memory, 'warm' => $warm, 'requestsPerProcess' => $requestsPerProcess, 'api' => $api],
             static fn (mixed $v): bool => $v !== null,
         );
         return $this;

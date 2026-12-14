@@ -13,7 +13,7 @@ use Multiapi\Arco\Config\AppConfig;
  * AWS_PROXY integration (payload 2.0) on the web function's live alias, a $default route and a $default
  * stage that deploys automatically.
  */
-final class WebGateway
+final class WebGateway implements WebFrontDoor
 {
     public const STATEMENT_ID = 'arco-web-gateway';
     private const ROUTE = '$default';

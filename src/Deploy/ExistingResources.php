@@ -54,6 +54,8 @@ final class ExistingResources
                 'events:rule' => $this->ruleGone($resource['name']),
                 // Event web mode: the HTTP API (by its id) and the assets bucket.
                 'apigateway:apis' => self::missing(fn () => Aws::call($this->aws->apiGatewayV2(), 'GetApi', ['ApiId' => $resource['name']]), ['NotFoundException']),
+                // Its REST API where the region has no HTTP APIs (sa-west-1).
+                'apigateway:restapis' => self::missing(fn () => Aws::call($this->aws->apiGateway(), 'GetRestApi', ['restApiId' => $resource['name']]), ['NotFoundException']),
                 's3' => $this->bucketGone($resource['name']),
                 'resource-groups:group' => self::missing(fn () => Aws::call($this->aws->resourceGroups(), 'GetGroup', ['Group' => $resource['name']]), ['NotFoundException']),
                 'cloudformation:stack' => $this->stackGone($resource['arn']),

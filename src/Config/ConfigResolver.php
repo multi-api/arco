@@ -373,7 +373,7 @@ final class ConfigResolver
     {
         $levels = [['environment', is_array($env) ? $env : []], ['app', is_array($app) ? $app : []], ['cloud', is_array($cloud) ? $cloud : []]];
         $values = [];
-        foreach (['mode', 'memory', 'warm', 'requestsPerProcess'] as $key) {
+        foreach (['mode', 'memory', 'warm', 'requestsPerProcess', 'api'] as $key) {
             $declared = null;
             foreach ($levels as [$level, $settings]) {
                 if (! array_key_exists($key, $settings)) {
@@ -402,6 +402,7 @@ final class ConfigResolver
             memory: self::nullableInt($values['memory'] ?? null) ?? $defaults->memory,
             warm: ($values['warm'] ?? null) === false ? false : (self::nullableInt($values['warm'] ?? null) ?? $defaults->warm),
             requestsPerProcess: self::nullableInt($values['requestsPerProcess'] ?? null),
+            api: self::nullableString($values['api'] ?? null) ?? $defaults->api,
         );
     }
 

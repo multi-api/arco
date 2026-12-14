@@ -576,6 +576,11 @@ final class Validator
         if ($web->requestsPerProcess !== null && $web->requestsPerProcess < 1) {
             $result->error('config.web_requests_per_process', ['value' => $web->requestsPerProcess]);
         }
+        if (! in_array($web->api, WebConfig::APIS, true)) {
+            $result->error('config.web_api_invalid', ['api' => $web->api]);
+        } elseif ($config->region !== null && ! $web->isRest() && ! Arco::hasHttpApis($config->region)) {
+            $result->error('validation.region_http_api', ['region' => $config->region]);
+        }
         // API Gateway cuts an integration at 30 seconds: the function needs to answer before that.
         if ($config->timeout > 29) {
             $result->error('config.web_event_timeout', ['timeout' => $config->timeout, 'max' => 29]);

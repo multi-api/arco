@@ -302,9 +302,9 @@ final class TaggedResources
             // The Laravel scheduler rule, or a process app's schedule rule (ProcessSchedules, tagged arco:schedule):
             // remove deletes those only for a process app.
             $type === 'events:rule' => $name === SchedulerRule::name($config) || $name === WarmRule::name($config) || ($config->isProcess() && ($tags[ProcessSchedules::TAG] ?? '') !== ''),
-            // Event web mode: the HTTP API (only Arco tags one for the environment) and the assets bucket, Arco's build
+            // Event web mode: the HTTP API, or the REST API where there are none (only Arco tags one for the environment) and the assets bucket, Arco's build
             // output rather than user data (arco:managed=web-assets).
-            $type === 'apigateway:apis' => true,
+            $type === 'apigateway:apis', $type === 'apigateway:restapis' => true,
             $type === 's3' && ($tags['arco:managed'] ?? null) === AssetsBucket::MANAGED => true,
             $type === 'cloudformation:stack' => in_array($name, [ResourcesStack::name($config), $domainStack, TenantDomainStack::stackName($config)], true),
             $type === 'resource-groups:group' => $name === EnvironmentGroup::name($config),

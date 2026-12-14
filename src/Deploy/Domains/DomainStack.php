@@ -211,6 +211,9 @@ final class DomainStack
         $rendered = [];
         foreach ($origins as $origin) {
             $item = ['Id' => $origin->id, 'DomainName' => $origin->domain];
+            if ($origin->path !== '') {
+                $item['OriginPath'] = $origin->path;
+            }
             $access = $originAccess && $origin->access !== StackOrigin::NONE
                 ? ['OriginAccessControlId' => ['Fn::GetAtt' => [self::accessResource($origin->access), 'Id']]]
                 : [];

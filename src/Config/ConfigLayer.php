@@ -30,7 +30,7 @@ final readonly class ConfigLayer
      * PHP-app feature in v1, so a process app keeps getting `unknown key` for it.
      */
     private const LAYER_SETTINGS = ['tenantDomainTarget' => 'string'];
-    private const WEB = ['mode' => 'string', 'memory' => 'int', 'warm' => 'int|false', 'requestsPerProcess' => 'int'];
+    private const WEB = ['mode' => 'string', 'memory' => 'int', 'warm' => 'int|false', 'requestsPerProcess' => 'int', 'api' => 'string'];
     private const QUEUE = [
         'timeout' => 'int', 'memory' => 'int', 'maxInstances' => 'int', 'batchSize' => 'int', 'tries' => 'int',
         'dlq' => 'bool', 'fifo' => 'bool', 'default' => 'bool', 'adopt' => 'bool', 'existing' => 'string', 'route' => 'string',
