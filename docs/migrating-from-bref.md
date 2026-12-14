@@ -267,9 +267,9 @@ you need first. Then delete `serverless.yml` and Bref's packages from the main b
 
 ## Differences to expect
 
-- **State between requests.** The app stays booted between requests, as with Bref's Octane handler. Arco resets
-  auth, the session, queued cookies, the locale and open database transactions after each request, but not your own
-  global state: read [A warm function keeps Laravel booted](configuration.md#a-warm-function-keeps-laravel-booted).
+- **State between requests.** The app stays booted between requests and each request runs through Octane's worker,
+  as with Bref's Octane handler, so Octane's listeners reset Laravel's state and Arco rolls back open database
+  transactions, but not your own global state: read [A warm function keeps Laravel booted](configuration.md#a-warm-function-keeps-laravel-booted).
   An app that ran on PHP-FPM (a fresh process per request) should check its static properties and singletons.
 - **Limits.** 29 seconds per request, 6 MB per request and response (about 4.5 MB for binary bodies), 10 KB of
   response headers, and no streaming yet ([Limits](configuration.md#limits-of-event-web-mode)).

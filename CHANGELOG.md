@@ -3,6 +3,24 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.34.0
+
+Released 2026-12-14. Public suffix list refreshed (`VERSION: 2026-12-12_19-33-27_UTC`). Upgrade `multiapi/arco-laravel`
+to `^0.34` too: the Octane worker for event web mode and `http()` functions is in it, and `arco init` and the deploy
+check now ask for `^0.34`. The real-AWS end-to-end suite was not run for this release; e2e on Floci runs in CI.
+
+- **Changed:** event web mode (`web('event')`) and `http()` functions run every request through Laravel Octane's worker,
+  as web functions do, instead of `multiapi/arco-laravel`'s own reset between requests: a sandbox of the app and its
+  config per request, Octane's listeners (Inertia, Vite, `once()`, the `array` cache, the URL generator, the
+  translator...) and Octane's request events, so Sentry's per-request scope works. Open transactions are still rolled
+  back, `releaseDatabaseConnections()` still applies and the answer still goes out before terminate callbacks. About
+  0.5 ms more per request. `multiapi/arco-laravel` now requires `laravel/octane`. See
+  [A warm function keeps Laravel booted](docs/configuration.md#a-warm-function-keeps-laravel-booted) and
+  [upgrading](docs/upgrading.md).
+- **Changed:** `arco init` and the deploy check ask for `multiapi/arco-laravel:^0.34`.
+- **Fixed:** the 0.32.0 section of [upgrading](docs/upgrading.md) named `multiapi/arco-laravel` `^0.33` for `SES_REGION`;
+  it arrived in `^0.32`.
+
 ## 0.33.0
 
 Released 2026-12-14. Public suffix list refreshed (`VERSION: 2026-12-12_19-33-27_UTC`). Upgrade `multiapi/arco-laravel` to `^0.33` too:

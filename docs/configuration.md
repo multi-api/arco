@@ -1520,15 +1520,26 @@ to you does not send the header described below.
 
 ### A warm function keeps Laravel booted
 
-Between requests a warm function keeps the application booted, as the queue workers do. Arco resets what Laravel
-expects per request: auth guards, the session, queued cookies and redirects, the locale (back to the one the app
-booted with, so `App::setLocale()` does not leak) and any database transaction a request left open (rolled back to
-level 0 on every connection already resolved). It does **not** reset data your code put in global state:
-`View::share()` data, `URL::defaults()` and `config()->set()` changes. A
-middleware that sets one of these must set it on **every** request, never conditionally ("only if the header is
-present"), or one request's value leaks into the next. The `array` session driver keeps nothing between requests.
-A service provider that reads `request()` while booting sees a placeholder `http://localhost/` request, as in
-`artisan` commands.
+Between requests a warm function keeps the application booted, as the queue workers do. Each request runs through
+Laravel Octane's worker, the one a web function runs: it gets a sandbox (a copy) of the booted application, and
+Octane's listeners reset, before the request, what Laravel keeps per request: auth guards, the session, queued
+cookies, the locale, the configuration (a `config()->set()` lasts for its request only), the URL generator (and
+`URL::defaults()`), the `array` cache, `once()`, `Str` caches, the translator, the paginator, Vite and the shared
+props of Inertia, among the rest of Octane's `listeners` list. Octane's `RequestReceived`, `RequestHandled` and
+`RequestTerminated` events reach the app, so packages that listen to them behave as under Octane: Sentry keeps each
+request's user and breadcrumbs in a scope of its own. A published `config/octane.php` applies too (its `listeners`,
+`warm` and `flush`). Arco adds what Octane does not do: a database transaction a request left open is rolled back to
+level 0 on every connection already resolved, and with `releaseDatabaseConnections()` the connections close.
+
+It does **not** reset data your code put in global state: static properties, singletons it changes, and
+`View::share()` data. A middleware that sets one of these must set it on **every** request, never conditionally
+("only if the header is present"), or one request's value leaks into the next. The `array` session driver keeps
+nothing between requests. A service provider that reads `request()` while booting sees a placeholder
+`http://localhost/` request, as in `artisan` commands.
+
+The sandbox costs about half a millisecond per request (measured on the example app in an arm64 container: 0.4 ms
+per request before, 0.9 ms with Octane's worker, for a small JSON route) and about 40 ms once, when the function
+starts, to load the deferred providers and resolve the services Octane warms.
 
 Laravel boots fully when the function starts, so a broken provider or configuration is an initialisation error
 (`Arco.HttpInit` in the logs and in the deploy check), not a failure on the first request.
@@ -1685,8 +1696,8 @@ reserved `/.arco-http-check` (404 with `x-arco-http: not-served`, used by the de
 (see [Static files](#static-files-in-event-mode)); and everything else goes to Laravel. There is no route list: every
 other path reaches the app.
 
-- **Laravel stays booted.** Between requests the process keeps the application booted and resets what Laravel expects
-  per request, exactly as an HTTP function does: read [A warm function keeps Laravel booted](#a-warm-function-keeps-laravel-booted)
+- **Laravel stays booted.** Between requests the process keeps the application booted and runs each request through
+  Octane's worker, exactly as an HTTP function does: read [A warm function keeps Laravel booted](#a-warm-function-keeps-laravel-booted)
   for what is reset and what is not. A broken provider or configuration fails the boot (`Arco.HttpInit` in the logs
   and in the deploy check). `requestsPerProcess:` restarts the process after that many requests, for apps that leak
   memory.

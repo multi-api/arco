@@ -6,10 +6,20 @@ Upgrade one minor version at a time when you can, read its section below and the
 `multiapi/arco-laravel` release of the same minor, and from 1.0 any 1.x of one works with any 1.x of the other.
 
 ```bash
-composer require --dev multiapi/arco:^0.33
-composer require multiapi/arco-laravel:^0.33
+composer require --dev multiapi/arco:^0.34
+composer require multiapi/arco-laravel:^0.34
 vendor/bin/arco info --env=staging     # validation runs here: errors and deprecations name the fix
 ```
+
+## Upgrading to 0.34.0: Octane's worker in event web mode and HTTP functions
+
+Upgrade `multiapi/arco-laravel` to `^0.34` together with `multiapi/arco` (`arco init` and the deploy check ask for
+it). `multiapi/arco-laravel` now requires `laravel/octane`, which Arco's Laravel preset already required, and runs each
+request of event web mode and of `http()` functions through Octane's worker, as a web function does (see
+[A warm function keeps Laravel booted](configuration.md#a-warm-function-keeps-laravel-booted)). Most apps need no
+change. Check two things on staging: code that counted on a `config()->set()` made in one request still being there in
+the next (it now lasts for its request only, as under Octane), and a published `config/octane.php`, whose `listeners`,
+`warm` and `flush` now apply to these functions too.
 
 ## Upgrading to 0.33.0: storage cdn
 
@@ -22,7 +32,7 @@ URLs for a cdn storage; the deploy check asks for it) and add the IAM permission
 
 Existing configurations need no change. To deploy to `sa-west-1` (Chile), use `->web('event')`: AWS has no Lambda Web
 Functions, function URLs, Aurora DSQL or SES there, so `http()` functions are refused in that region. To send mail
-through SES from such a region, upgrade `multiapi/arco-laravel` to `^0.33` and set `SES_REGION` (for example
+through SES from such a region, upgrade `multiapi/arco-laravel` to `^0.32` and set `SES_REGION` (for example
 `us-east-1`); see [Sending mail with SES](configuration.md#sending-mail-with-ses). An older `multiapi/arco-laravel`
 ignores `SES_REGION` and uses the function's region.
 
