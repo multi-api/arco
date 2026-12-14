@@ -3,6 +3,20 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.35.1
+
+Released 2026-12-14. Public suffix list downloaded again, unchanged (`VERSION: 2026-12-12_19-33-27_UTC`). Faster
+`public/` upload in event web mode and a 60-minute wait for stacks and distributions; nothing else changed.
+`multiapi/arco-laravel` and `multiapi/arco-secrets` have no changes of their own and follow as 0.35.1. The real-AWS
+end-to-end suite was not run for this release; e2e on Floci runs in CI. No runtime rebuild.
+
+- **Changed:** event web mode uploads `public/` to the assets bucket faster: one `ListObjectsV2` (a page per 1000
+  objects) gives every ETag instead of a `HeadObject` per file, and the changed files go up 24 at a time instead of one
+  by one. What ends up in the bucket, its headers and the pruning are unchanged.
+- **Changed:** a deploy waits up to 60 minutes (was 30) for a CloudFormation stack and for a CloudFront distribution
+  to deploy. A new distribution took 31 minutes in `sa-west-1` and the deploy stopped with `deploy.timeout` although the
+  stack then completed. Arco Cloud runs deploys with its own time limit (30 minutes unless the environment's is raised).
+
 ## 0.35.0
 
 Released 2026-12-14. Public suffix list downloaded again, unchanged (`VERSION: 2026-12-12_19-33-27_UTC`). Event web mode

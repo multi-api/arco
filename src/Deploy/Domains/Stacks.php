@@ -9,6 +9,11 @@ use Multiapi\Arco\Deploy\Sleeper;
 
 final class Stacks
 {
+    /**
+     * How long a deploy (or remove) waits for a stack operation, in seconds. A new CloudFront distribution usually
+     * deploys in minutes but was seen taking 31 (sa-west-1, 2026-12-14), past the 30 this used to be.
+     */
+    public const TIMEOUT = 3600;
     private const POLL = 15;
     /** A change set is usually ready in seconds. */
     private const CHANGE_SET_POLL = 5;
@@ -75,7 +80,7 @@ final class Stacks
      * @param array<string, string> $tags
      * @return array<string, string> stack outputs
      */
-    public function deploy(string $name, string $body, array $tags, int $timeout = 1800): array
+    public function deploy(string $name, string $body, array $tags, int $timeout = self::TIMEOUT): array
     {
         $stack = $this->stack($name);
         if (self::busy($stack)) {
@@ -129,7 +134,7 @@ final class Stacks
      *
      * @throws DeployException with the key prefix: replacement, changes_unreadable, failed, not_updatable
      */
-    public function deployProtected(string $name, string $body, array $tags, array $protected, int $timeout = 1800): array
+    public function deployProtected(string $name, string $body, array $tags, array $protected, int $timeout = self::TIMEOUT): array
     {
         $stack = $this->stack($name);
         if (self::busy($stack)) {
@@ -270,7 +275,7 @@ final class Stacks
      *
      * @param list<array{ResourceType: string, LogicalResourceId: string, ResourceIdentifier: array<string, string>}> $resources
      */
-    public function import(string $name, string $body, array $resources, int $timeout = 1800): void
+    public function import(string $name, string $body, array $resources, int $timeout = self::TIMEOUT): void
     {
         $stack = $this->stack($name);
         if (self::busy($stack)) {
@@ -383,7 +388,7 @@ final class Stacks
     }
 
     /** Deletes the stack and waits until it is gone. A missing stack is not an error. */
-    public function delete(string $name, int $timeout = 1800): void
+    public function delete(string $name, int $timeout = self::TIMEOUT): void
     {
         $stack = $this->stack($name);
         if (self::busy($stack)) {

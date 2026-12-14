@@ -22,7 +22,8 @@ final class CloudFrontAccess
     public const SID = 'ArcoCloudFront';
     public const TENANT_SID = 'ArcoCloudFrontTenant';
     private const POLL = 15;
-    private const DEPLOYED_TIMEOUT = 1800;
+    /** As long as a stack wait (Stacks::TIMEOUT): a distribution update can take over 30 minutes too. */
+    private const DEPLOYED_TIMEOUT = Stacks::TIMEOUT;
     /** A HomeRegion policy change can take a short time to take effect; the endpoint waits for it. */
     private const POLICY_SETTLE = 10;
     private const CONFLICT_RETRIES = 3;

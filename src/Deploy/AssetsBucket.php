@@ -2,6 +2,7 @@
 
 namespace Multiapi\Arco\Deploy;
 
+use Aws\CommandPool;
 use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
 use Multiapi\Arco\Config\AppConfig;
@@ -19,6 +20,8 @@ final class AssetsBucket
     private const ACL = 'bucket-owner-full-control';
     private const IMMUTABLE = 'public, max-age=31536000, immutable';
     private const SHORT = 'public, max-age=300';
+    /** PutObject requests in flight at once while uploading public/. */
+    private const UPLOAD_CONCURRENCY = 24;
     private const TYPES = [
         'css' => 'text/css', 'js' => 'text/javascript', 'mjs' => 'text/javascript', 'json' => 'application/json',
         'map' => 'application/json', 'svg' => 'image/svg+xml', 'png' => 'image/png', 'jpg' => 'image/jpeg',
@@ -249,7 +252,9 @@ final class AssetsBucket
 
     /**
      * Puts every entry whose content differs from the object already there (S3's ETag of a single-part
-     * upload is the MD5 of the body), so an unchanged file is not sent again.
+     * upload is the MD5 of the body), so an unchanged file is not sent again. The ETags come from one
+     * listing of the bucket (a page per 1000 objects) instead of a HeadObject per file, and the puts run
+     * UPLOAD_CONCURRENCY at a time: the bucket is in the app's region, often far from where the deploy runs.
      *
      * @return list<string> the keys of every entry, uploaded or not
      */
@@ -261,27 +266,64 @@ final class AssetsBucket
             throw DeployException::make('deploy.read_package_failed', ['path' => $zipPath]);
         }
         try {
-            foreach ($keys as $key) {
-                $body = $zip->getFromName($prefix . $key);
-                if ($body === false) {
-                    throw DeployException::make('deploy.read_package_failed', ['path' => $zipPath]);
+            $etags = $this->etags($bucket);
+            $commands = (function () use ($zip, $zipPath, $prefix, $keys, $etags, $bucket): \Generator {
+                foreach ($keys as $key) {
+                    // Read one body at a time, as the pool asks for the next put: never the whole public/ in memory.
+                    $body = $zip->getFromName($prefix . $key);
+                    if ($body === false) {
+                        throw DeployException::make('deploy.read_package_failed', ['path' => $zipPath]);
+                    }
+                    if (($etags[$key] ?? null) === md5($body)) {
+                        continue;
+                    }
+                    yield $this->s3->getCommand('PutObject', [
+                        'Bucket' => $bucket,
+                        'Key' => $key,
+                        'Body' => $body,
+                        'ACL' => self::ACL,
+                        'ContentType' => self::contentType($key),
+                        'CacheControl' => str_starts_with($key, 'build/') ? self::IMMUTABLE : self::SHORT,
+                    ]);
                 }
-                if ($this->etag($bucket, $key) === md5($body)) {
-                    continue;
-                }
-                $this->s3->putObject([
-                    'Bucket' => $bucket,
-                    'Key' => $key,
-                    'Body' => $body,
-                    'ACL' => self::ACL,
-                    'ContentType' => self::contentType($key),
-                    'CacheControl' => str_starts_with($key, 'build/') ? self::IMMUTABLE : self::SHORT,
-                ]);
+            })();
+            $failure = null;
+            (new CommandPool($this->s3, $commands, [
+                'concurrency' => self::UPLOAD_CONCURRENCY,
+                'rejected' => static function (\Throwable $reason) use (&$failure): void {
+                    $failure ??= $reason;
+                },
+            ]))->promise()->wait();
+            if ($failure !== null) {
+                throw $failure;
             }
         } finally {
             $zip->close();
         }
         return $keys;
+    }
+
+    /**
+     * The ETag of every object in the bucket, by key, from ListObjectsV2.
+     *
+     * @return array<string, string>
+     */
+    private function etags(string $bucket): array
+    {
+        $etags = [];
+        $token = null;
+        do {
+            $page = $this->s3->listObjectsV2(['Bucket' => $bucket] + ($token === null ? [] : ['ContinuationToken' => $token]));
+            foreach (self::maps($page['Contents'] ?? null) as $object) {
+                $key = self::text($object['Key'] ?? null);
+                $etag = self::text($object['ETag'] ?? null);
+                if ($key !== '' && $etag !== '') {
+                    $etags[$key] = trim($etag, '"');
+                }
+            }
+            $token = ($page['IsTruncated'] ?? false) === true && is_string($page['NextContinuationToken'] ?? null) ? $page['NextContinuationToken'] : null;
+        } while ($token !== null);
+        return $etags;
     }
 
     /**
@@ -395,19 +437,6 @@ final class AssetsBucket
     private static function text(mixed $value): string
     {
         return is_string($value) ? $value : '';
-    }
-
-    private function etag(string $bucket, string $key): ?string
-    {
-        try {
-            $head = $this->s3->headObject(['Bucket' => $bucket, 'Key' => $key]);
-        } catch (S3Exception $e) {
-            if ($e->getStatusCode() === 404) {
-                return null;
-            }
-            throw $e;
-        }
-        return is_string($head['ETag'] ?? null) ? trim($head['ETag'], '"') : null;
     }
 
     /** @return array{current: list<string>, valid: bool} */
