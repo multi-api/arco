@@ -15,15 +15,25 @@ use Multiapi\Arco\Deploy\Domains\TenantDomainStack;
  * Every resource of the app's region carrying both `arco:app` and `arco:environment` tags of the
  * environment (Resource Groups Tagging API, tag:GetResources): what `arco info --resources` shows and
  * `arco remove` lists before it asks. Tags are Arco's record of what belongs to an environment, so local
- * and CI runs see the same list. Global resources listed only in us-east-1 (CloudFront) appear
- * only when the Tagging API returns them for the region. IAM roles are account-global and never come from
+ * and CI runs see the same list. CloudFront (the distribution, its functions) and the certificates it uses are
+ * global or us-east-1 resources the Tagging API lists only in us-east-1: for an app in another region they are
+ * read there too, with a second client ($global), and only those types are kept. IAM roles are account-global and never come from
  * it: the execution role Arco made is read directly (iam:GetRole) and listed when it carries this
  * environment's tags.
  */
 final class TaggedResources
 {
-    public function __construct(private readonly ResourceGroupsTaggingAPIClient $tagging, private readonly OwnershipGuard $guard)
-    {
+    /** Types read from us-east-1 for an app in another region: CloudFront's and the certificates it serves. */
+    private const GLOBAL_TYPE_PREFIXES = ['cloudfront:', 'acm:'];
+
+    /**
+     * @param ResourceGroupsTaggingAPIClient|null $global a us-east-1 client, for CloudFront when the app is elsewhere
+     */
+    public function __construct(
+        private readonly ResourceGroupsTaggingAPIClient $tagging,
+        private readonly OwnershipGuard $guard,
+        private readonly ?ResourceGroupsTaggingAPIClient $global = null,
+    ) {
     }
 
     /**
@@ -43,9 +53,38 @@ final class TaggedResources
         $resources = [];
         // The process schedule rules found, by name: the tag tells them apart, so a stale one counts too.
         $scheduleRules = [];
+        $this->collect($this->tagging, $filters, $config, $resources, $scheduleRules, null);
+        if ($this->global !== null && $config->region !== null && $config->region !== 'us-east-1') {
+            try {
+                $this->collect($this->global, $filters, $config, $resources, $scheduleRules, self::GLOBAL_TYPE_PREFIXES);
+            } catch (AwsException) {
+                // Informational: without the us-east-1 listing the region's resources are still the list.
+            }
+        }
+        // The mediator's role only with tenantDomains() in arco.php: no extra IAM read for an environment without it.
+        foreach ([$this->executionRole($config), $this->operatorRole($config), ...($config->tenantDomainTarget === null ? [] : [$this->role(TenantMediator::roleName($config), $config)])] as $role) {
+            if ($role !== null) {
+                $resources[] = $role;
+            }
+        }
+        $resources = self::withRelations($config, $resources, $scheduleRules);
+        usort($resources, static fn (array $a, array $b): int => [$a['type'], $a['name']] <=> [$b['type'], $b['name']]);
+        return $resources;
+    }
+
+    /**
+     * Adds the tagged resources one Tagging API client lists; with $onlyPrefixes, only types starting with one of them.
+     *
+     * @param list<array{Key: string, Values: list<string>}> $filters
+     * @param list<array{type: string, name: string, arn: string, retained: bool, relations: list<array{type: string, target: string}>, source: ?string, options: ?array<string, mixed>}> $resources
+     * @param array<string, true> $scheduleRules
+     * @param list<string>|null $onlyPrefixes
+     */
+    private function collect(ResourceGroupsTaggingAPIClient $client, array $filters, AppConfig $config, array &$resources, array &$scheduleRules, ?array $onlyPrefixes): void
+    {
         $token = null;
         do {
-            $page = Aws::call($this->tagging, 'GetResources', [
+            $page = Aws::call($client, 'GetResources', [
                 'TagFilters' => $filters,
                 ...($token === null ? [] : ['PaginationToken' => $token]),
             ]);
@@ -63,6 +102,9 @@ final class TaggedResources
                     continue;
                 }
                 [$type, $name] = self::parse($arn);
+                if ($onlyPrefixes !== null && array_filter($onlyPrefixes, static fn (string $p): bool => str_starts_with($type, $p)) === []) {
+                    continue;
+                }
                 if ($type === 'events:rule' && ($tags[ProcessSchedules::TAG] ?? '') !== '') {
                     $scheduleRules[$name] = true;
                 }
@@ -78,15 +120,6 @@ final class TaggedResources
             $token = Aws::string($page['PaginationToken'] ?? null);
             $token = $token === '' ? null : $token;
         } while ($token !== null);
-        // The mediator's role only with tenantDomains() in arco.php: no extra IAM read for an environment without it.
-        foreach ([$this->executionRole($config), $this->operatorRole($config), ...($config->tenantDomainTarget === null ? [] : [$this->role(TenantMediator::roleName($config), $config)])] as $role) {
-            if ($role !== null) {
-                $resources[] = $role;
-            }
-        }
-        $resources = self::withRelations($config, $resources, $scheduleRules);
-        usort($resources, static fn (array $a, array $b): int => [$a['type'], $a['name']] <=> [$b['type'], $b['name']]);
-        return $resources;
     }
 
     /**

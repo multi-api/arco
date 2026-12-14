@@ -255,6 +255,8 @@ final class AwsClients
     public function dynamoDb(): DynamoDbClient { return $this->sdk->createDynamoDb(); }
     public function route53(): Route53Client { return $this->sdk->createRoute53(); }
     public function taggingApi(): ResourceGroupsTaggingAPIClient { return $this->sdk->createResourceGroupsTaggingAPI(); }
+    /** The Tagging API of us-east-1, where CloudFront and the certificates it uses are listed, whatever the app region. */
+    public function globalTaggingApi(): ResourceGroupsTaggingAPIClient { return $this->sdk->createResourceGroupsTaggingAPI(['region' => 'us-east-1']); }
     public function resourceGroups(): ResourceGroupsClient { return $this->sdk->createResourceGroups(); }
 
     /**

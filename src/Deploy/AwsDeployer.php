@@ -2662,7 +2662,7 @@ final class AwsDeployer implements Deployer
 
     public function resources(AppConfig $config, bool $confirmed = false): array
     {
-        $resources = (new TaggedResources($this->aws->taggingApi(), new OwnershipGuard($this->aws)))->list($config);
+        $resources = (new TaggedResources($this->aws->taggingApi(), new OwnershipGuard($this->aws), $this->aws->globalTaggingApi()))->list($config);
         return $confirmed ? (new ExistingResources($this->aws))->filter($config, $resources) : $resources;
     }
 

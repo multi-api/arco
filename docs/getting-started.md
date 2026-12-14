@@ -874,7 +874,9 @@ A deploy role (like the one of Arco's own end-to-end run, in a dedicated test ac
   `resource-groups:GetGroup`, `resource-groups:GetTags`, `resource-groups:UpdateGroupQuery` and, for
   `arco remove`, `resource-groups:DeleteGroup`. Optional: without them the deploy and the remove print a note
 - for `arco info --resources`, the list `arco remove` prints before it asks and its check for leftovers at the end:
-  `tag:GetResources` (without it the check warns `remove.leftovers_unchecked`; and, for a
+  `tag:GetResources` in the app's region and, outside us-east-1, in us-east-1 too, where CloudFront and its certificates
+  are listed (without it the check warns `remove.leftovers_unchecked`; a refused us-east-1 read only leaves those out;
+  and, for a
   process app's schedules, `events:DescribeRule`: without it `paused` is `null`; for HTTP functions,
   `lambda:GetFunctionUrlConfig`: without it the `http` URL is `null`). `arco remove` confirms each listed
   resource it deletes with the read it already uses for that type (`lambda:GetWebFunction`, `lambda:GetFunctionConfiguration`,
