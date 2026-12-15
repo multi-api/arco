@@ -1906,6 +1906,17 @@ final class AwsDeployer implements Deployer
         return [$origins, $routes, $included];
     }
 
+    /**
+     * The host of $url with its port when it has one. AWS hands out https://<id>.execute-api.<region>.amazonaws.com
+     * (no port); an emulator may hand out http://<id>.execute-api.<region>.localhost.floci.io:4566, which must keep it.
+     */
+    private static function authority(string $url): string
+    {
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        $port = parse_url($url, PHP_URL_PORT);
+        return is_int($port) ? "$host:$port" : $host;
+    }
+
     private static function errorText(\Throwable $e): string
     {
         $message = $e instanceof AwsException ? $e->getAwsErrorMessage() : null;
@@ -3741,25 +3752,27 @@ final class AwsDeployer implements Deployer
     }
 
     /**
-     * Event web mode's URL as DeployResult and AppStatus keep it (scheme left out): the host, plus a REST API's stage
-     * path (`<id>.execute-api.<region>.amazonaws.com/live`), so url() and the /up check include the stage.
+     * Event web mode's URL as DeployResult and AppStatus keep it (scheme left out): the host with its port when it has
+     * one (authority()), plus a REST API's stage path (`<id>.execute-api.<region>.amazonaws.com/live`), so url() and the
+     * /up check include the stage.
      */
     private static function webAddress(string $url): string
     {
-        $host = (string) parse_url($url, PHP_URL_HOST);
         $path = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
-        return $host . $path;
+        return self::authority($url) . $path;
     }
 
     /**
-     * webAddress() back into host and path (`/live`, or '' for an HTTP API).
+     * webAddress() back into host and path (`/live`, or '' for an HTTP API). The host drops an emulator's port: a
+     * CloudFront origin domain carries none.
      *
      * @return array{string, string}
      */
     private static function splitWebAddress(string $address): array
     {
         $slash = strpos($address, '/');
-        return $slash === false ? [$address, ''] : [substr($address, 0, $slash), rtrim(substr($address, $slash), '/')];
+        [$authority, $path] = $slash === false ? [$address, ''] : [substr($address, 0, $slash), rtrim(substr($address, $slash), '/')];
+        return [(string) preg_replace('/:\d+$/', '', $authority), $path];
     }
 
     private function webGateway(AppConfig $config): WebFrontDoor

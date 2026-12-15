@@ -3,7 +3,22 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
-## Unreleased
+## 0.36.1
+
+Released 2026-12-15. Event web mode keeps the port of an emulator's HTTP API endpoint, so it deploys on Floci 2.7.0,
+which the e2e suite and the [local Floci guide](docs/local-floci.md) now use. `multiapi/arco-laravel` and
+`multiapi/arco-secrets` have no changes of their own and follow as 0.36.1. Public suffix list unchanged
+(`VERSION: 2026-12-13_18-26-49_UTC`, the latest published). The real-AWS end-to-end suite was not run for this
+release; e2e on Floci runs in CI. No runtime rebuild.
+
+- **Fixed:** in event web mode the deploy dropped the port of the HTTP API's endpoint: an emulator that hands out
+  `http://<id>.execute-api.<region>.localhost.floci.io:4566` (Floci 2.7.0) was verified on port 80
+  (`deploy.verify_failed`, `Failed to connect`), and the deploy result's `url` and `arco info` showed the endpoint
+  without its port. The port is kept now; a CloudFront origin still takes the bare host. AWS's
+  `https://<id>.execute-api.<region>.amazonaws.com` has none, so nothing changes there.
+- **Changed:** the e2e suite and the local Floci guide use Floci 2.7.0 (was `nightly-11082026`), which reports an HTTP
+  API endpoint that reaches it, so `test_event_web_mode` verifies `/up` through the HTTP API instead of skipping that
+  check.
 
 ## 0.36.0
 

@@ -7,15 +7,14 @@ staging deploy.
 
 ## Start Floci
 
-Lambda Web Functions exist only in Floci's `nightly-*` images so far (release 2.3.0 does not have them). Arco's own
-end-to-end suite is tested with `floci/floci:nightly-11082026`; use that tag, or a newer one, until a Floci release
-ships Web Functions.
+Arco's own end-to-end suite is tested with `floci/floci:2.7.0`; use that release or a newer one. Earlier releases lack
+Lambda Web Functions (2.3.0) or hand out an HTTP API endpoint that does not lead to Floci, which breaks event web mode.
 
 ```bash
 docker run --rm -d --name floci -p 4566:4566 \
   -e FLOCI_BASE_URL=http://localhost:4566 \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  floci/floci:nightly-11082026
+  floci/floci:2.7.0
 ```
 
 - `FLOCI_BASE_URL` is the URL you reach Floci at from your machine. Floci puts that host and port in the function
