@@ -76,9 +76,10 @@ final class TenantDomains
      * @param bool $originAccess sign origin requests; false only behind an emulator
      * @param list<StackOrigin> $extraOrigins the origins of the HTTP functions served through the domain (DomainStack::httpOrigins())
      * @param list<StackRoute> $extraRoutes their behaviors
+     * @param StackOrigin|null $default the default origin when it is not the Web Function (event web mode's API, TenantDomainStack::template())
      * @return Infra
      */
-    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null, bool $originAccess = true, array $extraOrigins = [], array $extraRoutes = []): array
+    public function deploy(AppConfig $config, string $endpointDomain, array $cachedPaths, array $tags, callable $step, ?callable $onDistribution = null, bool $originAccess = true, array $extraOrigins = [], array $extraRoutes = [], ?StackOrigin $default = null): array
     {
         $target = self::target($config);
         $stackName = TenantDomainStack::stackName($config);
@@ -93,7 +94,7 @@ final class TenantDomains
         }
 
         $step('domains.step_tenant_distribution', ['stack' => $stackName]);
-        $template = TenantDomainStack::template($config, $endpointDomain, $cachedPaths, $originAccess, $extraOrigins, $extraRoutes);
+        $template = TenantDomainStack::template($config, $endpointDomain, $cachedPaths, $originAccess, $extraOrigins, $extraRoutes, $default);
         $outputs = $this->stacks->deployProtected($stackName, DomainStack::body($template), $tags, self::PROTECTED);
         $current = ['target' => $target];
         foreach (['endpoint' => 'RoutingEndpoint', 'distributionId' => 'DistributionId', 'connectionGroupId' => 'ConnectionGroupId'] as $key => $output) {

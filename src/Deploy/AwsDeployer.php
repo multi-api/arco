@@ -2045,11 +2045,14 @@ final class AwsDeployer implements Deployer
     }
 
     /**
-     * Event mode: the distribution's default origin is the HTTP API (no access control: CloudFront sends the origin
-     * secret in x-arco-origin, which the loop checks), and one cached behavior per top-level entry of public/ goes to
-     * the assets bucket, which only this distribution may read (allowed once the stack made it, before DNS). The
-     * preset's cached paths are not used: the bucket serves them (two behaviors with one path pattern are refused).
-     * Tenant domains are refused in event mode by the config.
+     * Event mode: the distribution's default origin is the API (no access control: CloudFront sends the origin secret
+     * in x-arco-origin, which the loop checks), and one cached behavior per top-level entry of public/ goes to the
+     * assets bucket, which only Arco's distributions may read (allowed once a stack made one, before DNS). The preset's
+     * cached paths are not used: the bucket serves them (two behaviors with one path pattern are refused).
+     *
+     * With tenantDomains(), the tenant stack's multi-tenant distribution gets the same origins and routes (not the
+     * storages served through the domain, which stay the main distribution's), then the mediator is deployed: tenants
+     * cannot hang off the standard domain() distribution. The bucket lets both distributions read it.
      *
      * @param callable(string, array<string, string|int>): void $step
      */
@@ -2061,24 +2064,34 @@ final class AwsDeployer implements Deployer
         // host as the origin and the stage as its origin path, so the viewer's /foo reaches the API as /live/foo.
         [$apiHost, $apiPath] = self::splitWebAddress($result->domainName);
         $default = new StackOrigin(self::EVENT_WEB_ORIGIN, $apiHost, StackOrigin::NONE, min($config->timeout + 2, 60), [EventWebFunction::ORIGIN_HEADER => $secret], $apiPath);
-        $routes = array_map(static fn (string $path): StackRoute => new StackRoute($path, self::ASSETS_ORIGIN, false, true), AssetsBucket::paths($assets['keys']));
-        $origins = $routes === [] ? [] : [new StackOrigin(self::ASSETS_ORIGIN, $assets['bucket'] . '.s3.' . $config->region . '.amazonaws.com', StackOrigin::S3, 30)];
+        $assetRoutes = array_map(static fn (string $path): StackRoute => new StackRoute($path, self::ASSETS_ORIGIN, false, true), AssetsBucket::paths($assets['keys']));
+        $assetOrigins = $assetRoutes === [] ? [] : [new StackOrigin(self::ASSETS_ORIGIN, $assets['bucket'] . '.s3.' . $config->region . '.amazonaws.com', StackOrigin::S3, 30)];
         [$storageOrigins, $storageRoutes] = $this->storageStack($config);
-        $origins = [...$origins, ...$storageOrigins];
-        $routes = [...$routes, ...$storageRoutes];
+        $origins = [...$assetOrigins, ...$storageOrigins];
+        $routes = [...$assetRoutes, ...$storageRoutes];
+        $tenants = $config->tenantDomainTarget === null ? null : $this->tenantDomains($config);
         // Behind an emulator the S3 origin is not signed (no access control): no policy to write.
         $allow = null;
         if (RevisionFactory::protectsEndpoint($config)) {
             $bucket = new AssetsBucket($this->aws->s3());
-            $allow = fn (string $distributionId) => $bucket->allow($assets['bucket'], $this->distributionArn($config, $distributionId));
-            // An existing distribution (a switch, a redeploy): its edges send the files to the bucket as soon as each takes
-            // the update, so the policy comes first. Its ARN does not change with the update. A new one: once it exists.
+            /** @var array<string, true> $readers the ARNs of the distributions that may read the files */
+            $readers = [];
+            $allow = function (string $distributionId) use (&$readers, $bucket, $assets, $config): void {
+                $readers[$this->distributionArn($config, $distributionId)] = true;
+                $bucket->allow($assets['bucket'], array_keys($readers));
+            };
+            // Existing distributions (a switch, a redeploy): their edges send the files to the bucket as soon as each takes
+            // the update, so the policy comes first, and names every one of them: a policy for one alone would cut the other
+            // off. Their ARNs do not change with the update. A new one: once it exists.
             $stackName = DomainStack::stackName($config);
             $stack = $this->domainStack($config);
             CustomDomains::assertOwned($stack, $stackName, $config);
-            $existing = $stack['outputs']['DistributionId'] ?? null;
-            if ($existing !== null) {
-                $allow($existing);
+            $existing = [$stack['outputs']['DistributionId'] ?? null, $this->tenantDistributionId($config)];
+            foreach (array_filter($existing, static fn (?string $id): bool => $id !== null && $id !== '') as $id) {
+                $readers[$this->distributionArn($config, $id)] = true;
+            }
+            if ($readers !== []) {
+                $bucket->allow($assets['bucket'], array_keys($readers));
             }
         }
         $onDistribution = $allow === null && $config->cdnStorage() === [] ? null : function (string $distributionId) use ($config, $allow, $step): void {
@@ -2088,7 +2101,26 @@ final class AwsDeployer implements Deployer
             $this->allowCdn($config, $distributionId, $step);
         };
         $domains = $this->customDomains($config)->deploy($config, $apiHost, [], self::tags($config), $step, $onDistribution, $origins, $routes, $default);
+        if ($tenants !== null) {
+            $infra = $tenants->deploy($config, $apiHost, [], self::tags($config), $step, $allow, RevisionFactory::protectsEndpoint($config), $assetOrigins, $assetRoutes, $default);
+            // Last: no tenant can be added before the routing target is verified.
+            $this->tenantMediator()->deploy($config, $infra, self::tags($config), $step);
+        }
         return $result->withDomains($domains);
+    }
+
+    /**
+     * The distribution of this environment's own tenant stack, whatever arco.php says (a stack left by a removed
+     * tenantDomains() still serves customer domains); null without one, or before its first complete deploy.
+     */
+    private function tenantDistributionId(AppConfig $config): ?string
+    {
+        $stack = (new Stacks($this->aws->cloudFormation(), $this->sleeper))->describe(TenantDomainStack::stackName($config));
+        if ($stack === null || ! self::ownsStack($stack, $config) || in_array($stack['status'], Stacks::EMPTY, true)) {
+            return null;
+        }
+        $id = $stack['outputs']['DistributionId'] ?? '';
+        return $id === '' ? null : $id;
     }
 
     /**

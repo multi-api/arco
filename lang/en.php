@@ -33,7 +33,6 @@ return [
     'config.web_requests_per_process' => 'web(): requestsPerProcess must be at least 1, got {value}.',
     'config.web_event_timeout' => 'web("event"): timeout is {timeout} seconds, but API Gateway answers within 30 seconds. Use {max} or less.',
     'config.web_event_auth' => 'web("event"): auth("iam") needs the Function URL of the default mode. Use auth("public") or web("function").',
-    'config.web_event_tenant_domains' => 'web("event"): tenantDomains() is not supported in event mode yet. Remove it or use web("function").',
     'config.web_event_requires_laravel' => 'web("event"): event mode needs a Laravel app; process apps (arco.json or go.mod) cannot use it.',
     'config.web_event_name_collision' => 'web("event"): the web function {function} would collide with the function of the environment "{environment}". Rename that environment or use web("function").',
     'config.web_event_http_via_domain' => 'web("event"): http("{name}") with via: \'domain\' is not supported in event mode yet, because the distribution\'s routes go to the API and the bucket. Use via: \'url\' or web("function").',

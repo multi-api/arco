@@ -3,6 +3,34 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## Unreleased
+
+## 0.36.0
+
+Released 2026-12-15. Tenant domains (still experimental) in event web mode, so apps in `sa-west-1` can use them, and
+the event web mode cold start in deploys. `multiapi/arco-laravel` and `multiapi/arco-secrets` have no changes of their
+own and follow as 0.36.0. Public suffix list unchanged (`VERSION: 2026-12-13_18-26-49_UTC`, the latest published).
+The real-AWS end-to-end suite was not run for this release, and tenant domains in event mode have not been run on real
+AWS yet; e2e on Floci runs in CI. No runtime rebuild.
+
+- **Added:** `tenantDomains()` (experimental) works with event web mode, `web('event')`, behind an HTTP API or a
+  REST API (the only web mode in `sa-west-1`). It was refused with `config.web_event_tenant_domains`, which is no
+  longer raised. The stack `arco-<app>-<env>-tenants` keeps its multi-tenant distribution and connection group. Its
+  default origin is the environment's API (a REST API's stage as the origin path), with the same `x-arco-origin`
+  secret header as the `domain()` distribution and no origin access control. The `public/` paths go to the assets
+  bucket, cached with `CachingOptimized`, and the bucket policy now lets both distributions read it. The mediator
+  `<app>-<env>-tenants`, `ARCO_TENANT_DOMAINS_FUNCTION`, the target and its DNS, `info`, `tenants:restore` and `remove`
+  work as in function mode. No new IAM action. Not yet run on real AWS. See
+  [Tenant domains in event web mode](docs/configuration.md#tenant-domains-in-event-web-mode).
+- **Fixed:** event web mode reports its cold start. `arco deploy` showed `Cold start: not available` for every
+  `web('event')` deploy, because the lookup only knew the Web Function's JSON `platform.initReport`. It now reads the
+  earliest `REPORT … Init Duration: N ms` line of the new version in `/aws/lambda/<app>-<env>-web`, in the streams
+  `<YYYY/MM/DD>/[<version>]…` (the previous day's too just after midnight), with the text filter
+  `"REPORT RequestId" "Init Duration"`. The function keeps Lambda's text log format.
+- **Added:** `cold_start_deferred` (`ARCO_DEFER_COLD_START=1`) has `filter_pattern`, last: the CloudWatch Logs filter
+  that finds the init, so a reader such as Arco Cloud need not guess it. It is `{ $.type = "platform.initReport" }`
+  for a Web Function, as before, and the text pattern above in event mode, whose `stream_prefixes` are no longer empty.
+
 ## 0.35.2
 
 Released 2026-12-14. Public suffix list downloaded again (`VERSION: 2026-12-13_18-26-49_UTC`). `arco info --resources`

@@ -18,6 +18,10 @@ final class AwsVerifier implements Verifier
     private const GRACE_SECONDS = 5;
     /** A deploy that starts this soon after midnight UTC also searches the previous day's streams. */
     private const MIDNIGHT_MARGIN_SECONDS = 300;
+    /** A Web Function's init report: its platform events are JSON. */
+    public const INIT_REPORT_JSON = '{ $.type = "platform.initReport" }';
+    /** Event mode: the classic web function logs text, and only the REPORT line of an invoke that paid an init has an Init Duration. */
+    public const INIT_REPORT_TEXT = '"REPORT RequestId" "Init Duration"';
 
     /** CloudWatch Logs calls made by the current cold-start lookup, and its deadline. */
     private int $calls = 0;
@@ -100,8 +104,7 @@ final class AwsVerifier implements Verifier
 
     public function coldStart(AppConfig $config, DeployResult $result, int $sinceMs, VerificationResult $verification, ?callable $onStep = null): VerificationResult
     {
-        // Event mode: no Web Function init report to read; the cold start stays unknown.
-        if (! $verification->ok || $verification->initDurationMs !== null || $config->web->isEvent()) {
+        if (! $verification->ok || $verification->initDurationMs !== null) {
             return $verification;
         }
         // The lookup has its own budget from now: a slow CloudFront update while attaching custom
@@ -119,11 +122,12 @@ final class AwsVerifier implements Verifier
 
     public function coldStartLookup(AppConfig $config, DeployResult $result, int $sinceMs): ColdStartLookup
     {
-        if ($config->web->isEvent()) {
-            // Not available: no stream prefix names a revision's instances.
-            return new ColdStartLookup($this->group($config), $sinceMs, []);
-        }
-        return new ColdStartLookup($this->group($config), $sinceMs, $this->streamPrefixes($config->functionName(), $result->revisionId, $sinceMs));
+        return new ColdStartLookup(
+            $this->group($config),
+            $sinceMs,
+            $this->streamPrefixes($config, $result->revisionId, $sinceMs),
+            $config->web->isEvent() ? self::INIT_REPORT_TEXT : self::INIT_REPORT_JSON,
+        );
     }
 
     /**
@@ -167,7 +171,9 @@ final class AwsVerifier implements Verifier
      * the first request paid. A failed init of any new instance wins.
      *
      * Lambda Web Functions name each instance's stream `<YYYY/MM/DD>/<function>[<revision>]<id>...`,
-     * so a stream-name prefix finds exactly the new revision's streams in any busy group. Events
+     * so a stream-name prefix finds exactly the new revision's streams in any busy group. In event mode
+     * the classic web function names them `<YYYY/MM/DD>/[<version>]<id>` and logs text: the init is the
+     * `Init Duration: N ms` of the earliest REPORT line of each instance (stream). Events
      * arrive with a lag (10 to 36 s seen), so this polls until $deadline within a call budget; once a
      * report shows up it looks once more, because an earlier init may be ingested later. CloudWatch
      * errors other than a missing log group end the lookup and are returned, never thrown.
@@ -186,18 +192,23 @@ final class AwsVerifier implements Verifier
         while (true) {
             $lastAttempt = $this->sleeper->now() + self::POLL_SECONDS > $deadline;
             try {
-                foreach ($this->streamPrefixes($config->functionName(), $revisionId, $sinceMs) as $prefix) {
-                    foreach ($this->filterAll($group, $sinceMs, '{ $.type = "platform.initReport" }', null, $prefix, budgeted: true) as $event) {
-                        $decoded = json_decode(self::text($event['message'] ?? null), true);
-                        $record = self::record(is_array($decoded) ? $decoded : []);
-                        $instance = self::text($record['instanceId'] ?? null) ?: self::text($event['logStreamName'] ?? null);
-                        $timestamp = is_numeric($event['timestamp'] ?? null) ? (int) $event['timestamp'] : PHP_INT_MAX;
+                $event = $config->web->isEvent();
+                foreach ($this->streamPrefixes($config, $revisionId, $sinceMs) as $prefix) {
+                    foreach ($this->filterAll($group, $sinceMs, $event ? self::INIT_REPORT_TEXT : self::INIT_REPORT_JSON, null, $prefix, budgeted: true) as $row) {
+                        $stream = self::text($row['logStreamName'] ?? null);
+                        $report = $event ? self::textReport(self::text($row['message'] ?? null)) : self::jsonReport(self::text($row['message'] ?? null));
+                        if ($report === null) {
+                            continue;
+                        }
+                        // One stream per instance in a classic function; a Web Function's record names its instance.
+                        $instance = $report['instance'] ?: $stream;
+                        $timestamp = is_numeric($row['timestamp'] ?? null) ? (int) $row['timestamp'] : PHP_INT_MAX;
                         if (! isset($reports[$instance]) || $timestamp < $reports[$instance]['timestamp']) {
                             $reports[$instance] = [
-                                'status' => self::text($record['status'] ?? null) ?: 'unknown',
-                                'errorType' => isset($record['errorType']) ? self::text($record['errorType']) : null,
-                                'durationMs' => is_numeric($duration = self::metrics($record)['totalDurationMs'] ?? null) ? (int) round((float) $duration) : null,
-                                'stream' => self::text($event['logStreamName'] ?? null),
+                                'status' => $report['status'],
+                                'errorType' => $report['errorType'],
+                                'durationMs' => $report['durationMs'],
+                                'stream' => $stream,
                                 'timestamp' => $timestamp,
                             ];
                         }
@@ -227,13 +238,53 @@ final class AwsVerifier implements Verifier
     }
 
     /**
+     * A Web Function's `platform.initReport` (JSON).
+     *
+     * @return array{instance: string, status: string, errorType: ?string, durationMs: ?int}
+     */
+    private static function jsonReport(string $message): array
+    {
+        $decoded = json_decode($message, true);
+        $record = self::record(is_array($decoded) ? $decoded : []);
+        return [
+            'instance' => self::text($record['instanceId'] ?? null),
+            'status' => self::text($record['status'] ?? null) ?: 'unknown',
+            'errorType' => isset($record['errorType']) ? self::text($record['errorType']) : null,
+            'durationMs' => is_numeric($duration = self::metrics($record)['totalDurationMs'] ?? null) ? (int) round((float) $duration) : null,
+        ];
+    }
+
+    /**
+     * A classic function's text REPORT line with an init: `REPORT RequestId: … Init Duration: 952.95 ms`,
+     * with `Status: error  Error Type: …` when the init failed. Null for a line without an Init Duration.
+     *
+     * @return array{instance: string, status: string, errorType: ?string, durationMs: ?int}|null
+     */
+    private static function textReport(string $message): ?array
+    {
+        if (! str_starts_with(ltrim($message), 'REPORT ') || ! preg_match('/Init Duration: ([0-9.]+) ms/', $message, $duration)) {
+            return null;
+        }
+        $failed = preg_match('/Status: (\S+)/', $message, $status) === 1 && $status[1] !== 'success';
+        return [
+            'instance' => '',
+            'status' => $failed ? $status[1] : 'success',
+            'errorType' => $failed && preg_match('/Error Type: (\S+)/', $message, $type) ? $type[1] : null,
+            'durationMs' => (int) round((float) $duration[1]),
+        ];
+    }
+
+    /**
      * Stream-name prefixes of the revision's instances: today's UTC date, plus the previous day
-     * when the deploy started on another day or within a few minutes after midnight.
+     * when the deploy started on another day or within a few minutes after midnight. A Web Function's
+     * streams are `<date>/<function>[<revision>]…`; in event mode the classic web function's are
+     * `<date>/[<version>]…`, the version the live alias points to.
      *
      * @return list<string>
      */
-    private function streamPrefixes(string $function, string $revisionId, int $sinceMs): array
+    private function streamPrefixes(AppConfig $config, string $revisionId, int $sinceMs): array
     {
+        $name = $config->web->isEvent() ? '' : $config->functionName();
         $now = (int) floor($this->sleeper->now());
         $since = intdiv($sinceMs, 1000);
         $dates = [gmdate('Y/m/d', $now)];
@@ -242,7 +293,7 @@ final class AwsVerifier implements Verifier
         } elseif ($since % 86400 < self::MIDNIGHT_MARGIN_SECONDS) {
             $dates[] = gmdate('Y/m/d', $since - 86400);
         }
-        return array_map(fn (string $date) => "$date/{$function}[{$revisionId}]", $dates);
+        return array_map(fn (string $date) => "$date/{$name}[{$revisionId}]", $dates);
     }
 
     /**

@@ -588,9 +588,6 @@ final class Validator
         if ($config->auth === 'iam') {
             $result->error('config.web_event_auth');
         }
-        if ($config->tenantDomainTarget !== null) {
-            $result->error('config.web_event_tenant_domains');
-        }
         foreach ($config->httpViaDomain() as $http) {
             $result->error('config.web_event_http_via_domain', ['name' => $http->name]);
         }

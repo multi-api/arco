@@ -39,16 +39,21 @@ final class TenantDomainStack
      * @param bool $originAccess sign origin requests (RevisionFactory::protectsEndpoint()); false only behind an emulator
      * @param list<StackOrigin> $extraOrigins origins after the Web Function's own (DomainStack::httpOrigins())
      * @param list<StackRoute> $extraRoutes behaviors placed before the cached paths and the default
+     * @param StackOrigin|null $default the origin of the default behavior and the cached paths; null for the Web Function
+     *     at $endpointDomain. Event web mode passes its API (access none, with the x-arco-origin header), as for domain():
+     *     its cached routes are then the assets bucket's, the same for every customer, so they use the managed
+     *     CachingOptimized policy rather than one keyed by the customer's host.
      * @return array<string, mixed>
      */
-    public static function template(AppConfig $config, string $endpointDomain, array $cachedPaths, bool $originAccess = true, array $extraOrigins = [], array $extraRoutes = []): array
+    public static function template(AppConfig $config, string $endpointDomain, array $cachedPaths, bool $originAccess = true, array $extraOrigins = [], array $extraRoutes = [], ?StackOrigin $default = null): array
     {
         $function = ['EventType' => 'viewer-request', 'FunctionARN' => ['Fn::GetAtt' => ['ForwardHost', 'FunctionARN']]];
+        $default ??= new StackOrigin('arco-endpoint', $endpointDomain, StackOrigin::LAMBDA_WEB, min($config->timeout + 2, 60));
         // As domain(): every viewer header, cookie and query string except Host, which must stay the endpoint's own
         // (the origin access control signs for it). The app reads the customer's host from X-Forwarded-Host, set by
         // the viewer-request function, and the client address from X-Forwarded-For.
         $policy = DomainStack::ALL_VIEWER_EXCEPT_HOST_HEADER;
-        $origins = [new StackOrigin('arco-endpoint', $endpointDomain, StackOrigin::LAMBDA_WEB, min($config->timeout + 2, 60)), ...$extraOrigins];
+        $origins = [$default, ...$extraOrigins];
         $distribution = [
             'ConnectionMode' => 'tenant-only',
             'Enabled' => true,
@@ -65,7 +70,7 @@ final class TenantDomainStack
             ],
             'Origins' => DomainStack::renderOrigins($origins, true, true),
             'DefaultCacheBehavior' => [
-                'TargetOriginId' => 'arco-endpoint',
+                'TargetOriginId' => $default->id,
                 'ViewerProtocolPolicy' => 'redirect-to-https',
                 'AllowedMethods' => ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'],
                 'CachedMethods' => ['GET', 'HEAD'],
@@ -76,11 +81,12 @@ final class TenantDomainStack
             ],
         ];
         $assetPolicy = ['Fn::GetAtt' => ['AssetCachePolicy', 'Id']];
-        $behaviors = DomainStack::renderRoutes($extraRoutes, $origins, $assetPolicy);
+        $hostKeyed = $default->access === StackOrigin::LAMBDA_WEB || $cachedPaths !== [];
+        $behaviors = DomainStack::renderRoutes($extraRoutes, $origins, $hostKeyed ? $assetPolicy : DomainStack::CACHING_OPTIMIZED);
         foreach ($cachedPaths as $path) {
             $behaviors[] = [
                 'PathPattern' => $path,
-                'TargetOriginId' => 'arco-endpoint',
+                'TargetOriginId' => $default->id,
                 'ViewerProtocolPolicy' => 'redirect-to-https',
                 'AllowedMethods' => ['GET', 'HEAD'],
                 'CachedMethods' => ['GET', 'HEAD'],
@@ -155,11 +161,17 @@ final class TenantDomainStack
                 'Target' => ['Value' => $config->tenantDomainTarget],
             ],
         ];
-        if (! $originAccess) {
+        if (! $hostKeyed) {
+            // Nothing cached per customer host: an account allows 20 custom cache policies by default.
+            unset($template['Resources']['AssetCachePolicy']);
+        }
+        if (! $originAccess || $default->access !== StackOrigin::LAMBDA_WEB) {
+            // Behind an emulator nothing is signed; event mode's API takes no access control (the origin secret header guards it).
             unset($template['Resources']['OriginAccess']);
-        } else {
+        }
+        if ($originAccess) {
             $access = DomainStack::extraAccessControls($origins, fn (string $suffix) => self::name($config, $suffix), "{$config->app}/{$config->environment}", 'Arco tenant domains: signs requests to');
-            $template['Resources'] = self::insertAfter($template['Resources'], 'OriginAccess', $access);
+            $template['Resources'] = self::insertAfter($template['Resources'], isset($template['Resources']['OriginAccess']) ? 'OriginAccess' : 'ForwardHost', $access);
         }
         return $template;
     }

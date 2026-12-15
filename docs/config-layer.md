@@ -113,6 +113,9 @@ one is fine, and a different one is a `config.layer_conflict` of kind `setting` 
 `web.memory`, ...). An unknown key inside `web` is `config.layer_invalid`. The merged value goes through `web()`'s
 validation (`config.web_mode_invalid`, `config.web_memory`, `config.web_warm`, `config.web_requests_per_process`, the
 `config.web_event_*` rules), and `"mode": "event"` over a process app fails with `config.web_event_requires_laravel`.
+`tenantDomainTarget` and `"mode": "event"` together are valid from Arco 0.36.0
+([tenant domains in event web mode](configuration.md#tenant-domains-in-event-web-mode)); an older Arco refuses the pair
+with `config.web_event_tenant_domains`.
 An older Arco refuses the key (`config.layer_invalid`), so a tool should gate it on the app's Arco version.
 
 ### Queues, storage, tables and schedules

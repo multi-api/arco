@@ -179,9 +179,15 @@ final class AssetsBucket
         return $found;
     }
 
-    /** Lets only this CloudFront distribution read the objects (origin access control), over HTTPS. */
-    public function allow(string $bucket, string $distributionArn): void
+    /**
+     * Lets only these CloudFront distributions read the objects (origin access control), over HTTPS: event mode's
+     * domain() distribution, and with tenantDomains() the tenant distribution as well.
+     *
+     * @param string|list<string> $distributionArns
+     */
+    public function allow(string $bucket, string|array $distributionArns): void
     {
+        $distributionArns = is_string($distributionArns) ? $distributionArns : (count($distributionArns) === 1 ? $distributionArns[0] : $distributionArns);
         $policy = [
             'Version' => '2012-10-17',
             'Statement' => [
@@ -199,7 +205,7 @@ final class AssetsBucket
                     'Principal' => ['Service' => 'cloudfront.amazonaws.com'],
                     'Action' => 's3:GetObject',
                     'Resource' => "arn:aws:s3:::$bucket/*",
-                    'Condition' => ['StringEquals' => ['AWS:SourceArn' => $distributionArn]],
+                    'Condition' => ['StringEquals' => ['AWS:SourceArn' => $distributionArns]],
                 ],
             ],
         ];
