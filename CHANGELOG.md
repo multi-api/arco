@@ -3,6 +3,19 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.37.1
+
+Released 2026-12-17. `multiapi/arco-laravel` gives a JSON body to the app as its input, so Inertia forms that send
+`_method` work in `http()` functions and event web mode. `multiapi/arco-secrets` has no changes of its own and follows
+as 0.37.1. Public suffix list as in 0.37.0 (`VERSION: 2026-12-16_07-47-58_UTC`). The real-AWS end-to-end suite was not
+run for this release; e2e on Floci runs in CI. No runtime rebuild.
+
+- **Fixed:** `multiapi/arco-laravel`: a request with a JSON body (`Content-Type: application/json` or `+json`) now has
+  its fields in `$request->request`, as `Request::capture()` gives under PHP-FPM, so a `_method` field overrides POST.
+  Inertia forms that POST `{"_method": "PUT", ...}` reached the app as POST and got 405 in `http()` functions and
+  event web mode (Octane's Worker); the classic web function was not affected. `input()`, `all()` and `json()` are
+  unchanged.
+
 ## 0.37.0
 
 Released 2026-12-17. `vpc(..., ipv6: true)` lets the functions use IPv6 for outbound traffic in a dual-stack VPC.
