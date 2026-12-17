@@ -4,7 +4,7 @@ namespace Multiapi\Arco\Config;
 
 trait ConfiguresDeployment
 {
-    /** @var array<string, string|int|bool|array<string, string|int|false|array<int|string, string>>> */
+    /** @var array<string, string|int|bool|array<string, string|int|bool|array<int|string, string>>> */
     private array $settings = [];
     /** @var array<string, string> */
     private array $variables = [];
@@ -53,16 +53,20 @@ trait ConfiguresDeployment
      * `endpoints` lists the gateway endpoints for the subnets' route tables: 's3' and/or 'dynamodb' for Arco to
      * find or create the endpoint, or 's3' => 'vpce-...' to use an existing one.
      *
+     * `ipv6: true` lets the functions use IPv6 for outbound traffic (Lambda's Ipv6AllowedForDualStack, and a
+     * dual-stack network connector for the Web Function): every subnet must have an IPv6 CIDR block.
+     *
      * @param list<string>|false $subnets
      * @param list<string> $securityGroups
      * @param array<int|string, string> $endpoints
      */
-    public function vpc(array|false $subnets, array $securityGroups = [], array $endpoints = []): static
+    public function vpc(array|false $subnets, array $securityGroups = [], array $endpoints = [], bool $ipv6 = false): static
     {
         $this->settings['vpc'] = $subnets === false ? false : [
             'subnets' => $subnets,
             'securityGroups' => $securityGroups,
             ...($endpoints === [] ? [] : ['endpoints' => $endpoints]),
+            ...($ipv6 ? ['ipv6' => true] : []),
         ];
         return $this;
     }
@@ -395,7 +399,7 @@ trait ConfiguresDeployment
     /**
      * `tables` only when table() was called, so configurations without it keep their shape.
      *
-     * @return array{settings: array<string, string|int|bool|array<string, string|int|false|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>, layers?: list<string>}
+     * @return array{settings: array<string, string|int|bool|array<string, string|int|bool|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>, layers?: list<string>}
      */
     protected function deploymentArray(): array
     {

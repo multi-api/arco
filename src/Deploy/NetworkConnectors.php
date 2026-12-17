@@ -101,7 +101,8 @@ final class NetworkConnectors
         $desired = [
             'SubnetIds' => $vpc->subnets,
             'SecurityGroupIds' => $vpc->securityGroups,
-            'NetworkProtocol' => 'IPv4',
+            // DualStack with vpc(ipv6: true): the Web Function may then use IPv6 for outbound traffic.
+            'NetworkProtocol' => $vpc->networkProtocol(),
             'AssociatedComputeResourceTypes' => ['WebFunction'],
         ];
 

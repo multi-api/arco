@@ -277,7 +277,7 @@ final class Annotator
                 foreach ($vpc->endpoints as $endpoint) {
                     $endpoint['id'] === null ? $endpoints[] = $endpoint['service'] : $endpoints[$endpoint['service']] = $endpoint['id'];
                 }
-                $line = ArcoFileEditor::vpcLine(['subnets' => $vpc->subnets, 'securityGroups' => $vpc->securityGroups, 'endpoints' => $endpoints]);
+                $line = ArcoFileEditor::vpcLine(['subnets' => $vpc->subnets, 'securityGroups' => $vpc->securityGroups, 'endpoints' => $endpoints, 'ipv6' => $vpc->ipv6]);
                 return ['with' => substr($line, 2), 'source' => self::source($config, 'vpc')];
             case ResourceType::Certificate:
                 return $config->certificate === null ? null

@@ -420,7 +420,7 @@ final class ConfigResolver
             $text = is_string($entry) ? $entry : (json_encode($entry) ?: get_debug_type($entry));
             $endpoints[] = is_int($key) ? ['service' => $text, 'id' => null] : ['service' => $key, 'id' => $text];
         }
-        return new VpcConfig($strings($value['subnets'] ?? []), $strings($value['securityGroups'] ?? []), $endpoints);
+        return new VpcConfig($strings($value['subnets'] ?? []), $strings($value['securityGroups'] ?? []), $endpoints, ($value['ipv6'] ?? false) === true);
     }
 
     /**

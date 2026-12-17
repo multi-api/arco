@@ -174,6 +174,7 @@ final readonly class ConfigLayer
             match ($key) {
                 'subnets', 'securityGroups' => self::checkStrings($value, $p),
                 'endpoints' => self::checkEndpoints($value, $p),
+                'ipv6' => self::checkType($value, 'bool', $p),
                 default => throw self::invalid($p, 'unknown key'),
             };
         });

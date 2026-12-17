@@ -33,7 +33,7 @@ final class TaggedFunctions
             $settings['Layers'] = $config->layers;
         }
         if (RevisionFactory::usesVpc($config) && $config->vpc !== null) {
-            $settings['VpcConfig'] = ['SubnetIds' => $config->vpc->subnets, 'SecurityGroupIds' => $config->vpc->securityGroups];
+            $settings['VpcConfig'] = $config->vpc->lambda();
         } elseif ($detachVpc) {
             // Empty lists take a function out of the VPC; an update without the key would leave it there.
             $settings['VpcConfig'] = ['SubnetIds' => [], 'SecurityGroupIds' => []];

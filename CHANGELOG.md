@@ -3,6 +3,23 @@
 All notable changes to Arco are documented here. Arco follows [semantic versioning](https://semver.org);
 while it is 0.x, minor versions may contain breaking changes, always listed under **Changed**.
 
+## 0.37.0
+
+Released 2026-12-17. `vpc(..., ipv6: true)` lets the functions use IPv6 for outbound traffic in a dual-stack VPC.
+`multiapi/arco-laravel` and `multiapi/arco-secrets` have no changes of their own and follow as 0.37.0. Public suffix
+list refreshed (`VERSION: 2026-12-16_07-47-58_UTC`). The real-AWS end-to-end suite was not run for this release; e2e
+on Floci runs in CI. No runtime rebuild.
+
+- **Added:** `vpc(..., ipv6: true)` lets the functions use IPv6 for outbound traffic in a dual-stack VPC: the console,
+  the workers, the `http()` functions and the event mode web function get `Ipv6AllowedForDualStack`, and the Web
+  Function's network connector is `DualStack` (was always `IPv4`). Every subnet needs an IPv6 CIDR block; Lambda
+  rejects the deploy otherwise. Off by default. Turning it on or off updates the functions and the connector in place
+  (a new connector version, no replacement). `arco vpc:set` takes `--ipv6`, and `arco resources` keeps it when it
+  rewrites `vpc()`. arco.json layers accept `settings.vpc.ipv6` (a boolean). No new IAM permissions.
+- **Changed:** the classic functions in a VPC are always sent `Ipv6AllowedForDualStack` (`false` without `ipv6:`), so
+  removing `ipv6:` turns it off again. On the first deploy with this version, a function in a VPC whose
+  configuration is otherwise unchanged is not updated: Lambda reports the flag as `false` already.
+
 ## 0.36.1
 
 Released 2026-12-15. Event web mode keeps the port of an emulator's HTTP API endpoint, so it deploys on Floci 2.7.0,

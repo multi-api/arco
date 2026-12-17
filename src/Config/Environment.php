@@ -17,7 +17,7 @@ final class Environment
      * of the config layer's environment entry (docs/config-layer.md, "Config layer"): keys are only added to. The
      * `runtime`, `deployCommands` and `layers` entries are internal and may change.
      *
-     * @return array{settings: array<string, string|int|bool|array<string, string|int|false|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>, layers?: list<string>}
+     * @return array{settings: array<string, string|int|bool|array<string, string|int|bool|array<int|string, string>>>, variables: array<string, string>, runtime: array<string, mixed>, permissions: list<array<string, mixed>>, domains: list<string>|null, deployCommands: list<string>|null, queues: array<string, array<string, mixed>|false>, storage: array<string, array<string, mixed>|false>, tables?: array<string, array<string, mixed>|false>, http?: array<string, array<string, mixed>|false>, layers?: list<string>}
      */
     public function toArray(): array
     {

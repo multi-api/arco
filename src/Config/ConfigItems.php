@@ -376,7 +376,7 @@ final class ConfigItems
                 $endpoints[$endpoint['service']] = $endpoint['id'];
             }
         }
-        return ['subnets' => $vpc->subnets, 'securityGroups' => $vpc->securityGroups, 'endpoints' => $endpoints];
+        return ['subnets' => $vpc->subnets, 'securityGroups' => $vpc->securityGroups, 'endpoints' => $endpoints, ...($vpc->ipv6 ? ['ipv6' => true] : [])];
     }
 
     /** `app` and `environment` read `arco.php`; `cloud` and `default` stay; an unknown key is a default. */

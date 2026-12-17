@@ -222,15 +222,26 @@ final class LambdaFunction
         return $arns;
     }
 
-    /** @param array<mixed> $wanted ['SubnetIds' => [...], 'SecurityGroupIds' => [...]] */
+    /**
+     * Same subnets and groups (as sets) and, when sent, the same Ipv6AllowedForDualStack (a function that does not
+     * report it has it off). Leaving the VPC sends no flag: the empty lists are enough.
+     *
+     * @param array<mixed> $wanted ['SubnetIds' => [...], 'SecurityGroupIds' => [...], 'Ipv6AllowedForDualStack'?: bool]
+     */
     private static function sameVpc(mixed $have, array $wanted): bool
     {
         $keys = array_keys($wanted);
         sort($keys);
-        if ($keys !== ['SecurityGroupIds', 'SubnetIds']) {
+        if ($keys !== ['SecurityGroupIds', 'SubnetIds'] && $keys !== ['Ipv6AllowedForDualStack', 'SecurityGroupIds', 'SubnetIds']) {
             return false;
         }
-        foreach ($keys as $key) {
+        if (array_key_exists('Ipv6AllowedForDualStack', $wanted)) {
+            $flag = is_array($have) ? ($have['Ipv6AllowedForDualStack'] ?? false) : false;
+            if ($flag !== $wanted['Ipv6AllowedForDualStack']) {
+                return false;
+            }
+        }
+        foreach (['SecurityGroupIds', 'SubnetIds'] as $key) {
             $current = is_array($have) && is_array($have[$key] ?? null) ? $have[$key] : [];
             $want = is_array($wanted[$key]) ? $wanted[$key] : [null];
             sort($current);

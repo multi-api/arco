@@ -81,6 +81,7 @@ final class SelectionPlan
                 'subnets' => $options['subnet'] ?? [],
                 'securityGroups' => $options['security-group'] ?? [],
                 'endpoints' => self::endpointValues($options['endpoint'] ?? []),
+                'ipv6' => isset($options['ipv6']),
             ])],
             'vpc:remove' => ['old' => $currentVpc, 'new' => ($environmentVpc['inherited'] ?? false) ? ArcoFileEditor::vpcLine(false) : null],
             'certificate:set' => [
@@ -118,6 +119,7 @@ final class SelectionPlan
                 'subnets' => $strings($own['subnets'] ?? null),
                 'securityGroups' => $strings($own['securityGroups'] ?? null),
                 'endpoints' => is_array($own['endpoints'] ?? null) ? array_filter($own['endpoints'], 'is_string') : [],
+                'ipv6' => ($own['ipv6'] ?? false) === true,
             ]),
             default => null,
         };
@@ -186,6 +188,8 @@ final class SelectionPlan
             ...array_map(static fn (string $id): string => '--subnet=' . $id, $subnets),
             ...array_map(static fn (string $id): string => '--security-group=' . $id, $groups),
             ...array_map(static fn (string $endpoint): string => '--endpoint=' . $endpoint, $endpoints),
+            // vpc:set writes the whole call: ipv6 is kept, never turned off by a pick.
+            ...($current?->ipv6 === true ? ['--ipv6'] : []),
             $env,
         ]];
     }
@@ -253,7 +257,7 @@ final class SelectionPlan
         foreach ($vpc->endpoints as $endpoint) {
             $endpoint['id'] === null ? $endpoints[] = $endpoint['service'] : $endpoints[$endpoint['service']] = $endpoint['id'];
         }
-        return ['subnets' => $vpc->subnets, 'securityGroups' => $vpc->securityGroups, 'endpoints' => $endpoints];
+        return ['subnets' => $vpc->subnets, 'securityGroups' => $vpc->securityGroups, 'endpoints' => $endpoints, 'ipv6' => $vpc->ipv6];
     }
 
     /**

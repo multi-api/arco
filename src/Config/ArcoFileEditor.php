@@ -7,7 +7,7 @@ use Symfony\Component\Process\Process;
 
 /**
  * @phpstan-type Option int|bool|string|array<array-key, int|string>
- * @phpstan-type Vpc array{subnets: list<string>, securityGroups: list<string>, endpoints: array<int|string, string>}
+ * @phpstan-type Vpc array{subnets: list<string>, securityGroups: list<string>, endpoints: array<int|string, string>, ipv6?: bool}
  * @phpstan-type Changes array{domains?: list<string>, dns?: string|false|null, settings?: array<string, int|string|bool|array<string, Option>|Vpc|null>, queues?: array<string, array<string, Option>|false|null>, storage?: array<string, array<string, Option>|false|null>, tables?: array<string, array<string, Option>|false|null>}
  */
 final class ArcoFileEditor
@@ -81,7 +81,7 @@ final class ArcoFileEditor
     }
 
     /**
-     * Sets the ->vpc(subnets: [...], securityGroups: [...], endpoints: [...]) call in an environment, or on
+     * Sets the ->vpc(subnets: [...], securityGroups: [...], endpoints: [...], ipv6: true) call in an environment, or on
      * the App chain when $environment is null. false writes ->vpc(false) (no VPC), null removes the call.
      * Returns false, without writing, when arco.php has a shape this editor does not understand.
      *
@@ -94,7 +94,7 @@ final class ArcoFileEditor
 
     /**
      * The call as written: endpoints are left out when empty; a service without an id is a list entry
-     * ('s3'), one with an id keeps it ('dynamodb' => 'vpce-...').
+     * ('s3'), one with an id keeps it ('dynamodb' => 'vpce-...'). `ipv6: true` is written only when on.
      *
      * @param Vpc|false $vpc
      */
@@ -112,16 +112,22 @@ final class ArcoFileEditor
             }
             $args[] = 'endpoints: [' . implode(', ', $items) . ']';
         }
+        if (($vpc['ipv6'] ?? false) === true) {
+            $args[] = 'ipv6: true';
+        }
         return '->vpc(' . implode(', ', $args) . ')';
     }
 
     /**
-     * Whether a vpc() value writes back as it loads: lists of strings, and endpoints whose integer keys
-     * are the positions the loader gives a list entry.
+     * Whether a vpc() value writes back as it loads: lists of strings, endpoints whose integer keys
+     * are the positions the loader gives a list entry, and a boolean ipv6.
      */
     private static function vpcWritable(mixed $vpc): bool
     {
-        if (! is_array($vpc) || ! isset($vpc['subnets'], $vpc['securityGroups']) || array_diff(array_keys($vpc), ['subnets', 'securityGroups', 'endpoints']) !== []) {
+        if (! is_array($vpc) || ! isset($vpc['subnets'], $vpc['securityGroups']) || array_diff(array_keys($vpc), ['subnets', 'securityGroups', 'endpoints', 'ipv6']) !== []) {
+            return false;
+        }
+        if (array_key_exists('ipv6', $vpc) && ! is_bool($vpc['ipv6'])) {
             return false;
         }
         foreach (['subnets', 'securityGroups'] as $key) {
@@ -376,6 +382,9 @@ final class ArcoFileEditor
                 return false;
             }
             $vpc['endpoints'] ??= [];
+            if (($vpc['ipv6'] ?? null) === false) {
+                unset($vpc['ipv6']); // vpc() stores ipv6 only when on: the reload compares against that
+            }
             $changes['settings']['vpc'] = $vpc;
         }
         $source = (string) file_get_contents($arcoPhpPath);
@@ -1089,13 +1098,13 @@ final class ArcoFileEditor
             return self::isArgsLiteral($args, isset(self::NAMED[$method]));
         }
         if ($method === 'vpc') {
-            // ->vpc(false), ->vpc(['subnet-1'], ['sg-1'], ['s3']) or the same with named arguments.
+            // ->vpc(false), ->vpc(['subnet-1'], ['sg-1'], ['s3']) or the same with named arguments, ipv6: true included.
             foreach ($args as $i => $token) {
                 $ok = $token->id === T_CONSTANT_ENCAPSED_STRING || $token->id === T_DOUBLE_ARROW
                     || self::is($token, '[') || self::is($token, ']') || self::is($token, ',')
                     || ($token->id === T_STRING && (
-                        (isset($args[$i + 1]) && self::is($args[$i + 1], ':') && in_array($token->text, ['subnets', 'securityGroups', 'endpoints'], true))
-                        || strtolower($token->text) === 'false'
+                        (isset($args[$i + 1]) && self::is($args[$i + 1], ':') && in_array($token->text, ['subnets', 'securityGroups', 'endpoints', 'ipv6'], true))
+                        || in_array(strtolower($token->text), ['true', 'false'], true)
                     ))
                     || (self::is($token, ':') && $i > 0 && $args[$i - 1]->id === T_STRING);
                 if (! $ok) {

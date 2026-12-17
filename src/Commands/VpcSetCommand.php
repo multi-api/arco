@@ -39,6 +39,7 @@ final class VpcSetCommand extends ArcoCommand implements LaravelOnly
         $this->addOption('subnet', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Subnet id (subnet-...); repeat for each subnet')
             ->addOption('security-group', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Security group id (sg-...); repeat for each group')
             ->addOption('endpoint', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 's3 or dynamodb (Arco creates the gateway endpoint), or s3=vpce-... / dynamodb=vpce-... (yours)')
+            ->addOption('ipv6', null, InputOption::VALUE_NONE, 'Let the functions use IPv6 for outbound traffic (every subnet needs an IPv6 block)')
             ->addOption('profile', 'p', InputOption::VALUE_REQUIRED, 'AWS profile to use');
         $this->addTargetOptions();
     }
@@ -52,6 +53,7 @@ final class VpcSetCommand extends ArcoCommand implements LaravelOnly
                 'subnets' => self::list($input, 'subnet'),
                 'securityGroups' => self::list($input, 'security-group'),
                 'endpoints' => self::endpoints(self::list($input, 'endpoint')),
+                'ipv6' => $input->getOption('ipv6') === true,
             ];
             $this->assertNoErrors(self::withVpc($raw, $environment, $vpc), $environment, ['validation.vpc']);
             if ($environment !== null) {

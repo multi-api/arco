@@ -133,7 +133,7 @@ rules and `adopt` are in [Config layer](config-layer.md).
 | `failedJobsTable(bool = true, existing: ?string)` | off | A DynamoDB table for Laravel's failed jobs (same section) |
 | `table(name, ttl: ?string, existing: ?string)` | none | A DynamoDB table of your own (`PK`/`SK` strings, on demand) for the app to use through the AWS SDK (see [Tables](#tables)); `table(name, false)` drops an app-level table from an environment |
 | `layers(array $arns)` | none | Lambda layers (layer version ARNs) on the console, the queue workers, the HTTP functions and the event mode web function, not on the Web Function; at most 5, in the app's region, for arm64; an environment's list replaces the app's, `layers([])` clears it (see [Lambda layers](#lambda-layers)) |
-| `vpc(subnets: [...], securityGroups: [...], endpoints: [...])` | none | Run the environment's Web Function, console, scheduler and workers inside your VPC through a Lambda network connector (see [VPC](#vpc)); 1 to 16 subnets and 1 to 5 security groups; `endpoints:` makes sure S3 and/or DynamoDB go through free gateway endpoints (see [Gateway endpoints](#gateway-endpoints)); `vpc(false)` at environment level clears an app-level `vpc()` |
+| `vpc(subnets: [...], securityGroups: [...], endpoints: [...], ipv6: false)` | none | Run the environment's Web Function, console, scheduler and workers inside your VPC through a Lambda network connector (see [VPC](#vpc)); 1 to 16 subnets and 1 to 5 security groups; `endpoints:` makes sure S3 and/or DynamoDB go through free gateway endpoints (see [Gateway endpoints](#gateway-endpoints)); `ipv6: true` lets the functions use IPv6 for outbound traffic in dual-stack subnets (see [IPv6](#ipv6-dual-stack-subnets)); `vpc(false)` at environment level clears an app-level `vpc()` |
 
 An *environment* in Arco is an `environment()` in `arco.php` (staging, production), each deployed as
 its own Web Function (or, in [event web mode](#event-web-mode), its own classic function behind an HTTP API). AWS calls one running copy of a function an *execution environment*; Arco calls
@@ -2672,9 +2672,33 @@ environment clears an app-level one. Arco does not create VPCs, subnets, NATs, e
   `VpcConfig` limit, the stricter one).
 - Subnet ids look like `subnet-...`, security group ids like `sg-...`; no duplicates. Arco does not check that
   the subnets share a VPC; Lambda rejects that and Arco shows its error.
-- IPv4 only. One network for the whole environment: the console cannot stay outside the VPC.
+- IPv4 unless `ipv6: true` (see [IPv6](#ipv6-dual-stack-subnets)). One network for the whole environment: the
+  console cannot stay outside the VPC.
 - **One subnet works** (checked on real AWS). Two subnets in different Availability Zones are recommended for
   production: with one, the environment loses VPC access while that zone is down.
+
+### IPv6 (dual-stack subnets)
+
+```php
+->vpc(subnets: ['subnet-0abc1234', 'subnet-0def5678'], securityGroups: ['sg-0abc1234'], ipv6: true)
+```
+
+With `ipv6: true` (Unreleased) the functions may use IPv6 for outbound traffic: the console, the workers, the `http()`
+functions and the event mode web function get `Ipv6AllowedForDualStack: true` in their `VpcConfig`, and the Web
+Function's network connector is created or updated with `NetworkProtocol: DualStack` (`IPv4` otherwise). IPv4 keeps
+working as before: dual-stack adds IPv6, it removes nothing.
+
+- **Every subnet needs an IPv6 CIDR block.** Arco does not check it; Lambda rejects a dual-stack function or connector
+  in an IPv4-only subnet and the deploy shows its error.
+- **Routes and security groups are yours.** For IPv6 to reach the internet from a private subnet, its route table
+  needs `::/0` to an egress-only internet gateway, and the security groups need IPv6 egress. Without it, IPv6
+  connections time out; IPv4 still goes through the NAT.
+- **Turning it on or off** is an update in place: the functions change their `VpcConfig` and the connector gets a new
+  version (no replacement, no downtime). Without `ipv6:` Arco sends `Ipv6AllowedForDualStack: false`, so removing it
+  turns IPv6 off again.
+- An environment's `vpc()` replaces the app's as a whole: it is dual-stack only if its own call says `ipv6: true`.
+- No extra IAM permissions: the network interface permissions above cover it.
+- `arco vpc:set --ipv6` writes it; `arco resources` keeps it when it rewrites `vpc()`.
 
 ### The VPC needs a NAT
 
